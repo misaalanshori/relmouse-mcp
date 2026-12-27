@@ -3,16 +3,32 @@
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use clap::Parser;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
-use relmouse_mcp::config::{CliArgs, RuntimeConfig};
+use relmouse_mcp::backend::dry_run::DryRunRecorderBackend;
+use relmouse_mcp::backend::win32_sendinput::Win32SendInputBackend;
+use relmouse_mcp::calibrate::run_calibration;
+use relmouse_mcp::config::{BackendMode, CliArgs, RuntimeConfig, TransportMode};
+use relmouse_mcp::mcp::generate_bearer_token;
+use relmouse_mcp::mcp::handlers::McpAppContext;
+use relmouse_mcp::mcp::{serve_http, serve_stdio};
+use relmouse_mcp::os::capture::{FakeFrameCapture, FrameCapture, WgcFrameCapture};
+use relmouse_mcp::os::epp::{EppGuard, Win32EppSys, default_backup_path};
+use relmouse_mcp::os::focus::{FocusProvider, Win32FocusProvider};
+use relmouse_mcp::os::killswitch::{AbortReason, AbortSignal, Win32GuardThread, parse_hotkey};
 use relmouse_mcp::planner::{SpeedProfile, plan_mouse_move};
+use relmouse_mcp::scheduler::SchedulerWorker;
+use relmouse_mcp::scheduler::timer_win32::{InstantTimer, Win32HighResTimer};
+use relmouse_mcp::timeline::state::{DragState, MonotonicClock};
+use tokio::sync::watch;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Log strictly to stderr so stdout remains clean for MCP stdio JSON-RPC.
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(
@@ -29,14 +45,132 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    tracing::info!(
-        target_exe = %cfg.target_exe,
-        transport = ?cfg.transport,
-        backend = ?cfg.backend,
-        polling_hz = cfg.polling_hz,
-        "relmouse-mcp initialized"
-    );
-    Ok(())
+    if args.calibrate {
+        return run_calibration(&cfg);
+    }
+
+    run_server(cfg).await
+}
+
+async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
+    let abort = AbortSignal::new();
+
+    // Ensure panic unwinds trigger emergency abort before stack drops run.
+    let panic_abort = abort.clone();
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        panic_abort.trigger(AbortReason::Shutdown);
+        prev_hook(info);
+    }));
+
+    // Acquire automatic Windows EPP toggle guard with crash-recovery backup.
+    let _epp_guard = if cfg.epp_toggle_enabled {
+        let backup = default_backup_path();
+        let guard = EppGuard::acquire(Win32EppSys, backup)?;
+        tracing::info!(
+            original = ?guard.original_params(),
+            backup = %guard.backup_path().display(),
+            "disabled Windows EPP for this session"
+        );
+        Some(guard)
+    } else {
+        None
+    };
+
+    // Spawn dedicated Win32 emergency killswitch & optional physical-mouse override guard.
+    let _guard_thread = if cfg.backend == BackendMode::Win32 {
+        let hotkey = parse_hotkey(&cfg.killswitch)?;
+        let guard = Win32GuardThread::spawn(hotkey, cfg.user_override_enabled, abort.clone())?;
+        tracing::info!(
+            killswitch = %cfg.killswitch,
+            user_override = cfg.user_override_enabled,
+            "emergency killswitch guard active"
+        );
+        Some(guard)
+    } else {
+        None
+    };
+
+    let focus: Arc<dyn FocusProvider> = Arc::new(Win32FocusProvider::new(&cfg.target_exe));
+    let capture: Arc<dyn FrameCapture> = match cfg.backend {
+        BackendMode::Win32 => Arc::new(WgcFrameCapture),
+        BackendMode::DryRun => Arc::new(FakeFrameCapture::solid(
+            cfg.capture_width,
+            cfg.capture_height,
+            [24, 24, 32, 255],
+        )),
+    };
+
+    let drag_state = DragState::new(cfg.drag_ttl_ms, MonotonicClock::new());
+    let mut worker = match cfg.backend {
+        BackendMode::Win32 => {
+            let timer = Win32HighResTimer::new()?;
+            SchedulerWorker::spawn(
+                Win32SendInputBackend::new(),
+                timer,
+                focus.clone(),
+                drag_state,
+                abort.clone(),
+                true,
+            )?
+        }
+        BackendMode::DryRun => SchedulerWorker::spawn(
+            DryRunRecorderBackend::new(),
+            InstantTimer::new(),
+            focus.clone(),
+            drag_state,
+            abort.clone(),
+            false,
+        )?,
+    };
+
+    let ctx = Arc::new(McpAppContext {
+        scheduler: worker.handle(),
+        focus,
+        capture,
+        capture_width: cfg.capture_width,
+        capture_height: cfg.capture_height,
+        image_format: cfg.image_format,
+        jpeg_quality: cfg.jpeg_quality,
+        polling_hz: cfg.polling_hz,
+    });
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let signal_abort = abort.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            tracing::info!("received Ctrl-C, shutting down cleanly");
+            signal_abort.trigger(AbortReason::Shutdown);
+            let _ = shutdown_tx.send(true);
+        }
+    });
+
+    let result = match cfg.transport {
+        TransportMode::Stdio => {
+            tracing::info!(
+                target_exe = %cfg.target_exe,
+                backend = ?cfg.backend,
+                "serving relmouse-mcp over stdio"
+            );
+            serve_stdio(ctx).await
+        }
+        TransportMode::Http => {
+            let token = cfg.token.unwrap_or_else(generate_bearer_token);
+            tracing::info!(
+                endpoint = %format!("http://{}/mcp", cfg.bind),
+                bearer_token = %token,
+                target_exe = %cfg.target_exe,
+                backend = ?cfg.backend,
+                "serving relmouse-mcp over localhost Streamable HTTP"
+            );
+            serve_http(ctx, cfg.bind, token, shutdown_rx).await
+        }
+    };
+
+    abort.trigger(AbortReason::Shutdown);
+    let _ = worker.handle().force_release_all();
+    worker.shutdown();
+    result
 }
 
 fn write_dry_run_samples(path: &Path, polling_hz: u32) -> anyhow::Result<()> {
