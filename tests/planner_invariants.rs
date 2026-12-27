@@ -209,28 +209,97 @@ fn short_moves_stay_clean_without_loops_or_overshoot() {
     }
 }
 
+fn max_lateral_deviation(ticks: &[MouseTick], dx: i32, dy: i32) -> f64 {
+    let dist = (f64::from(dx).powi(2) + f64::from(dy).powi(2)).sqrt();
+    if dist == 0.0 {
+        return 0.0;
+    }
+    let nx = -f64::from(dy) / dist;
+    let ny = f64::from(dx) / dist;
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    let mut max_dev = 0.0_f64;
+    for t in ticks {
+        cx += f64::from(t.dx);
+        cy += f64::from(t.dy);
+        let dev = (cx * nx + cy * ny).abs();
+        if dev > max_dev {
+            max_dev = dev;
+        }
+    }
+    max_dev
+}
+
+#[test]
+fn trajectories_exhibit_visible_natural_curvature() {
+    let mut rng = ChaCha8Rng::seed_from_u64(0xC0FF_EE42);
+    for profile in [SpeedProfile::Medium, SpeedProfile::Fast] {
+        let mut devs = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let angle = rng.random_range(0.0..std::f64::consts::TAU);
+            let dx = (angle.cos() * 500.0).round() as i32;
+            let dy = (angle.sin() * 500.0).round() as i32;
+            let ticks = plan_mouse_move(dx, dy, profile, DEFAULT_POLLING_HZ, &mut rng);
+            let dev = max_lateral_deviation(&ticks, dx, dy);
+            assert!(
+                dev <= 220.0,
+                "{profile:?} lateral deviation {dev:.1} px exceeded 220 px cap"
+            );
+            devs.push(dev);
+        }
+        devs.sort_by(f64::total_cmp);
+        let median = devs[devs.len() / 2];
+        assert!(
+            median >= 32.0,
+            "{profile:?} median lateral curvature {median:.1} px is too straight (< 32 px)"
+        );
+    }
+}
+
 #[test]
 fn overshoot_rates_match_profile_expectations() {
     let mut rng = ChaCha8Rng::seed_from_u64(0xBEEF_F00D);
     let trials = 200;
 
     let mut slow_over = 0usize;
-    let mut fast_over = 0usize;
+    let mut med_over = 0usize;
+    let mut fast_small_over = 0usize;
+    let mut fast_large_over = 0usize;
     for _ in 0..trials {
         let slow_ticks = plan_mouse_move(500, 0, SpeedProfile::Slow, DEFAULT_POLLING_HZ, &mut rng);
         if has_observable_overshoot(&slow_ticks, 500, 0) {
             slow_over += 1;
         }
+        let med_ticks = plan_mouse_move(500, 0, SpeedProfile::Medium, DEFAULT_POLLING_HZ, &mut rng);
+        if has_observable_overshoot(&med_ticks, 500, 0) {
+            med_over += 1;
+        }
         let fast_ticks = plan_mouse_move(500, 0, SpeedProfile::Fast, DEFAULT_POLLING_HZ, &mut rng);
-        if has_observable_overshoot(&fast_ticks, 500, 0) {
-            fast_over += 1;
+        let max_proj = max_projected_progress(&fast_ticks, 500, 0);
+        if max_proj > 1.10 {
+            fast_large_over += 1;
+        } else if max_proj > 1.015 {
+            fast_small_over += 1;
         }
     }
 
     assert_eq!(slow_over, 0, "slow profile must never overshoot");
-    let fast_rate = fast_over as f64 / trials as f64;
+    let med_rate = med_over as f64 / trials as f64;
     assert!(
-        (0.15..=0.45).contains(&fast_rate),
-        "fast profile overshoot rate {fast_rate:.2} outside [0.15, 0.45]"
+        (0.20..=0.50).contains(&med_rate),
+        "medium profile overshoot rate {med_rate:.2} outside [0.20, 0.50]"
+    );
+    let fast_rate = (fast_small_over + fast_large_over) as f64 / trials as f64;
+    assert!(
+        (0.45..=0.75).contains(&fast_rate),
+        "fast profile overshoot rate {fast_rate:.2} outside [0.45, 0.75]"
+    );
+    assert!(
+        fast_small_over >= 15,
+        "expected frequent small overshoots on fast profile, got {fast_small_over}"
+    );
+    assert!(
+        fast_large_over >= 10,
+        "expected occasional large overshoots (>10%) on fast profile, got {fast_large_over}"
     );
 }

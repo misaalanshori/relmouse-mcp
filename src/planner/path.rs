@@ -44,13 +44,13 @@ pub(crate) fn build_spatial_path(
     let p0 = Point2D::new(0.0, 0.0);
     let p3 = Point2D::new(dx, dy);
 
-    let t1 = rng.random_range(0.22_f64..=0.38_f64);
-    let t2 = rng.random_range(0.62_f64..=0.78_f64);
+    let t1 = rng.random_range(0.18_f64..=0.42_f64);
+    let t2 = rng.random_range(0.58_f64..=0.84_f64);
 
     let s1 = if rng.random::<bool>() { 1.0 } else { -1.0 };
-    let s2 = if rng.random::<f64>() < 0.75 { s1 } else { -s1 };
+    let s2 = if rng.random::<f64>() < 0.80 { s1 } else { -s1 };
 
-    let lateral_cap = if is_short { 0.8 } else { 95.0 };
+    let lateral_cap = if is_short { 0.8 } else { 180.0 };
     let a1 = rng.random_range(params.arc_min..=params.arc_max);
     let a2 = rng.random_range(params.arc_min..=params.arc_max);
     let off1 = (a1 * dist).min(lateral_cap) * s1;
@@ -61,7 +61,7 @@ pub(crate) fn build_spatial_path(
 
     let segments = ((dist / 4.0).ceil() as usize).clamp(32, 240);
     let wind_amp = if is_short { 0.0 } else { params.wind_amp_px };
-    let wander_cap = (0.06 * dist).min(18.0);
+    let wander_cap = (0.10 * dist).min(32.0);
     let sqrt3 = 3.0_f64.sqrt();
     let sqrt5 = 5.0_f64.sqrt();
 
@@ -79,8 +79,8 @@ pub(crate) fn build_spatial_path(
             let ry = rng.random_range(-1.0_f64..=1.0_f64);
             wx = wx / sqrt3 + rx * wind_amp / sqrt5;
             wy = wy / sqrt3 + ry * wind_amp / sqrt5;
-            ox = 0.85 * ox + wx;
-            oy = 0.85 * oy + wy;
+            ox = 0.88 * ox + wx;
+            oy = 0.88 * oy + wy;
             let mag = ox.hypot(oy);
             if mag > wander_cap && mag > 1e-9 {
                 let scale = wander_cap / mag;

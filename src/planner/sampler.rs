@@ -10,7 +10,9 @@ use super::profiles::SpeedProfile;
 /// Minimum spacing enforced between consecutive emitted ticks (ms).
 const MIN_TICK_GAP_MS: f64 = 1.0;
 /// Minimum total displacement eligible for 2-phase overshoot (px).
-const OVERSHOOT_MIN_DIST_PX: f64 = 240.0;
+const OVERSHOOT_MIN_DIST_PX: f64 = 80.0;
+/// Minimum total displacement eligible for a large ballistic overshoot (px).
+const LARGE_OVERSHOOT_MIN_DIST_PX: f64 = 160.0;
 
 /// Plans a complete relative mouse trajectory summing exactly to `(dx, dy)`.
 pub(crate) fn sample_trajectory(
@@ -37,26 +39,46 @@ pub(crate) fn sample_trajectory(
 
     let mut ticks = Vec::new();
     if should_overshoot {
-        let r_over = rng.random_range(0.025_f64..=0.060_f64);
-        let r_lat = rng.random_range(-0.018_f64..=0.018_f64);
-        let nx = -fdy / dist;
-        let ny = fdx / dist;
+        let is_large = dist >= LARGE_OVERSHOOT_MIN_DIST_PX && rng.random::<f64>() < 0.28;
+        let (extra_along, extra_lat, pause_ms, t_corr) = if is_large {
+            let r_over = rng.random_range(0.11_f64..=0.24_f64);
+            let r_lat = rng.random_range(-0.08_f64..=0.08_f64);
+            (
+                (dist * r_over).min(140.0),
+                (dist * r_lat).clamp(-55.0, 55.0),
+                rng.random_range(30.0_f64..=70.0_f64),
+                rng.random_range(105.0_f64..=185.0_f64),
+            )
+        } else {
+            let r_over = rng.random_range(0.03_f64..=0.09_f64);
+            let min_extra = rng.random_range(4.0_f64..=12.0_f64);
+            let r_lat = rng.random_range(-0.04_f64..=0.04_f64);
+            (
+                (dist * r_over).max(min_extra).min(48.0),
+                (dist * r_lat).clamp(-24.0, 24.0),
+                rng.random_range(18.0_f64..=45.0_f64),
+                rng.random_range(65.0_f64..=120.0_f64),
+            )
+        };
 
-        let e1x = (fdx * (1.0 + r_over) + nx * (r_lat * dist)).round() as i32;
-        let e1y = (fdy * (1.0 + r_over) + ny * (r_lat * dist)).round() as i32;
+        let ux = fdx / dist;
+        let uy = fdy / dist;
+        let nx = -uy;
+        let ny = ux;
+
+        let e1x = (fdx + ux * extra_along + nx * extra_lat).round() as i32;
+        let e1y = (fdy + uy * extra_along + ny * extra_lat).round() as i32;
 
         let t1 = speed.sample_duration_ms(f64::from(e1x).hypot(f64::from(e1y)), rng);
         let alpha1 = speed.sample_alpha(rng);
         sample_stroke(e1x, e1y, speed, t1, alpha1, dt0_ms, 0.0, &mut ticks, rng);
 
         let last_t = ticks.last().map_or(0.0, |t| t.time_ms);
-        let pause_ms = rng.random_range(20.0_f64..=48.0_f64);
         let corr_start_ms = last_t + pause_ms;
 
         let rem_x = dx - e1x;
         let rem_y = dy - e1y;
         if rem_x != 0 || rem_y != 0 {
-            let t_corr = rng.random_range(75.0_f64..=130.0_f64);
             let alpha_corr = SpeedProfile::Slow.sample_alpha(rng);
             sample_stroke(
                 rem_x,
