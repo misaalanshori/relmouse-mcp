@@ -32,7 +32,7 @@ dy = target_y - cursor_pos_image.y
 | `< 80 px` final alignment / nudge | `"slow"` | Gentle arc, high precision, 0% overshoot |
 
 ## 4. Strict Verify-Before-Click Loop (Enforced by Validator)
-The server **rejects** any `act` that schedules a `mouse_button` (`click`, `down`, or `up`) at, after, or chained `after` a `mouse_move`.
+By default, the server **rejects** any `act` that schedules a `mouse_button` (`click`, `down`, or `up`) at, after, or chained `after` a `mouse_move`. When the server is launched with `--soft-rule`, single-turn move-then-click/drag is permitted while all other safety invariants remain enforced.
 - **Turn A (Move):**
   `act([mouse_move(dx, dy, speed)])` -> call `observe`.
   Confirm the cursor ring/highlight sits squarely inside the intended button bounds.
