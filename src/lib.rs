@@ -2,6 +2,7 @@
 
 pub mod backend;
 pub mod config;
+pub mod mcp;
 pub mod os;
 pub mod planner;
 pub mod scheduler;
