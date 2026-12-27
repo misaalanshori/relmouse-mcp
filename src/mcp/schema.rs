@@ -58,6 +58,7 @@ pub struct ObserveMetadata {
     pub cursor_pos_image: Option<Point2DImage>,
     pub held_buttons: Vec<MouseButton>,
     pub drag_ttl_remaining_ms: Option<u64>,
+    pub soft_rule: bool,
     pub recent_events: Vec<StateEvent>,
 }
 

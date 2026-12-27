@@ -166,7 +166,12 @@ async fn observe_returns_image_and_metadata_for_visible_2d_and_locked_3d() {
         meta_json.contains(r#""cursor_mode":"visible_2d""#),
         "expected exact wire value visible_2d, got: {meta_json}"
     );
+    assert!(
+        meta_json.contains(r#""soft_rule":false"#),
+        "expected soft_rule:false in observe metadata, got: {meta_json}"
+    );
     let meta: ObserveMetadata = serde_json::from_str(meta_json).expect("parse ObserveMetadata");
+    assert!(!meta.soft_rule);
     assert_eq!(meta.image_width, 1280);
     assert_eq!(meta.image_height, 720);
     assert_eq!(meta.native_client_width, 1920);
@@ -328,6 +333,20 @@ async fn act_returns_structured_errors_for_focus_loss_and_validator_violation() 
 #[tokio::test]
 async fn act_allows_move_then_click_when_soft_rule_enabled() {
     let harness = build_harness_with_soft_rule(snapshot_2d(true), true);
+
+    let obs = harness
+        .server
+        .handle_observe(ObserveRequest {
+            draw_cursor_hint: true,
+        })
+        .await;
+    let obs_json = extract_text(&obs.content[1]);
+    assert!(
+        obs_json.contains(r#""soft_rule":true"#),
+        "expected soft_rule:true in observe metadata, got: {obs_json}"
+    );
+    let obs_meta: ObserveMetadata = serde_json::from_str(obs_json).expect("parse ObserveMetadata");
+    assert!(obs_meta.soft_rule);
 
     let res = harness
         .server

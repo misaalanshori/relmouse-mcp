@@ -137,6 +137,7 @@ impl RelmouseMcpServer {
             cursor_pos_image,
             held_buttons: state.held_buttons,
             drag_ttl_remaining_ms: state.drag_ttl_remaining_ms,
+            soft_rule: self.ctx.soft_rule,
             recent_events: state.recent_events,
         };
 
