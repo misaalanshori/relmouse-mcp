@@ -1,6 +1,8 @@
 //! Output-backend abstraction, keyboard scan-code table, and implementations.
 
 pub mod dry_run;
+#[cfg(windows)]
+pub mod win32_sendinput;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
