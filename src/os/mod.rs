@@ -1,0 +1,3 @@
+//! Windows OS integration layer: EPP toggle, focus tracking, killswitch, capture.
+
+pub mod epp;

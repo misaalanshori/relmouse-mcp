@@ -2,5 +2,6 @@
 
 pub mod backend;
 pub mod config;
+pub mod os;
 pub mod planner;
 pub mod timeline;
