@@ -5,7 +5,7 @@ Standalone Rust MCP server and agent skill suite for driving **Honkai: Star Rail
 ## Architecture
 
 - **Two MCP tools only:** `observe` (client-area WGC capture + cursor/focus/drag metadata) and `act` (validated concurrent timeline execution).
-- **Image-space delta contract:** All `(dx, dy)` values passed to `act` are in `observe` image pixels (default `1280x720`) and automatically scaled by `(native_client_width / image_width, native_client_height / image_height)`.
+- **Image-space delta contract:** All `(dx, dy)` values passed to `act` are in `observe` image pixels (default `960x540`) and automatically scaled by `(native_client_width / image_width, native_client_height / image_height)`.
 - **Modified WindMouse planner (`src/planner/`):** Fitts's Law duration scaling, probabilistic 2-phase overshoot (`fast` / `medium`), cubic Bézier wrist-arc spine + damped WindMouse wander, arc-length parameterization with asymmetric minimum-jerk clock, fixed-rate polling sampler with exact integer remainder accumulation (zero idle `(0, 0)` ticks).
 - **Hard validator & compiler (`src/timeline/`):** Enforces all 8 safety invariants before emitting any event (no mouse buttons at/after or chained after a move, button state-machine integrity, non-overlapping moves & same-key holds, 20 s cross-sequence drag TTL watchdog, key whitelist, DAG cycle/bounds checks, micro-humanization spacing, and foreground focus guard).
 - **Windows OS layer (`src/os/`):** Automatic in-memory EPP toggle with atomic crash-recovery backup (`%LOCALAPPDATA%\relmouse-mcp\epp_backup.json`), target executable focus & cursor detection, dedicated Win32 killswitch thread (`Ctrl+Alt+Backspace` + `WH_MOUSE_LL` physical-mouse takeover guard), and WGC client-only capture with optional high-contrast 2D cursor ring overlay.
@@ -50,8 +50,8 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 | `--bind` | `127.0.0.1:8765` | Bind address for `--transport http` |
 | `--token` | random 32-byte hex | Optional explicit bearer token for HTTP mode |
 | `--target-exe` | `StarRail.exe` | Case-insensitive target game executable name |
-| `--capture-width` / `--capture-height` | `1280` / `720` | Max `observe` output dimensions (aspect-preserving) |
-| `--image-format` | `jpeg` | `jpeg` or `png` (`--jpeg-quality`, default `88`) |
+| `--capture-width` / `--capture-height` | `960` / `540` | Max `observe` output dimensions (aspect-preserving) |
+| `--image-format` | `jpeg` | `jpeg` or `png` (`--jpeg-quality`, default `80`) |
 | `--polling-hz` | `250` | Trajectory polling rate (50–1000 Hz) |
 | `--drag-ttl-ms` | `20000` | Cross-sequence held button watchdog timeout (ms) |
 | `--killswitch` | `Ctrl+Alt+Backspace` | Global emergency abort hotkey (e.g. `Ctrl+Alt+S`, `F9`) |

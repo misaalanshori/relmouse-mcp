@@ -5,7 +5,7 @@ description: Always-loaded motor control protocol for operating the relative-onl
 
 # Relmouse Relative-Only Control Protocol (Always Loaded)
 
-`relmouse-mcp` exposes exactly **two tools**: `observe` and `act`. All mouse movements are strictly **relative** `(dx, dy)` in **`observe` image-pixel coordinates** (default `1280x720`). The server automatically scales `(dx, dy)` by `(native_client_width / image_width, native_client_height / image_height)` before generating human-like trajectories.
+`relmouse-mcp` exposes exactly **two tools**: `observe` and `act`. All mouse movements are strictly **relative** `(dx, dy)` in **`observe` image-pixel coordinates** (default `960x540`). The server automatically scales `(dx, dy)` by `(native_client_width / image_width, native_client_height / image_height)` before generating human-like trajectories.
 
 ## 1. Always Inspect `observe` Metadata First
 Before emitting any `act`, read every field in the JSON metadata block returned by `observe`:
@@ -27,9 +27,9 @@ dy = target_y - cursor_pos_image.y
 ## 3. Speed Profile Selection
 | Distance / Task | `speed` | Notes |
 | --- | --- | --- |
-| `> 300 px` sweep or broad 3D camera pan | `"fast"` | Ballistic curve, ~30% overshoot + micro-correction |
-| `80–300 px` UI navigation or board drag | `"medium"` | Balanced natural arc, ~12% overshoot |
-| `< 80 px` final alignment / nudge | `"slow"` | High precision, 0% overshoot |
+| `> 300 px` sweep or broad 3D camera pan | `"fast"` | Pronounced wrist arc, ~60% small/large overshoot + correction |
+| `80–300 px` UI navigation or board drag | `"medium"` | Natural wrist arc, ~35% small/large overshoot + correction |
+| `< 80 px` final alignment / nudge | `"slow"` | Gentle arc, high precision, 0% overshoot |
 
 ## 4. Strict Verify-Before-Click Loop (Enforced by Validator)
 The server **rejects** any `act` that schedules a `mouse_button` (`click`, `down`, or `up`) at, after, or chained `after` a `mouse_move`.
