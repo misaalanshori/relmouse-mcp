@@ -31,6 +31,7 @@ pub struct McpAppContext {
     pub image_format: ImageFormatChoice,
     pub jpeg_quality: u8,
     pub polling_hz: u32,
+    pub soft_rule: bool,
 }
 
 /// MCP server exposing strictly `observe` and `act`.
@@ -189,6 +190,7 @@ impl RelmouseMcpServer {
             native_client_height: snapshot.client_rect.height,
             polling_hz: self.ctx.polling_hz,
             initial_held_buttons: state.held_buttons,
+            soft_rule: self.ctx.soft_rule,
         };
 
         let timeline = {

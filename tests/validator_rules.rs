@@ -17,6 +17,7 @@ fn ctx(held: &[MouseButton]) -> CompileContext {
         native_client_height: 1080,
         polling_hz: 250,
         initial_held_buttons: held.to_vec(),
+        soft_rule: false,
     }
 }
 
@@ -658,4 +659,125 @@ fn permits_double_click_concurrent_keys_scroll_expansion_nudge_and_drop() {
         &[],
     );
     assert_eq!(chained.net_mouse_image_px, (100, 100));
+}
+
+#[test]
+fn soft_rule_permits_button_after_move_while_preserving_other_invariants() {
+    let mut soft_ctx = ctx(&[]);
+    soft_ctx.soft_rule = true;
+    let mut rng = ChaCha8Rng::seed_from_u64(0x50F7_1234);
+
+    // 1. Move -> click in one sequence
+    let move_click = compile_timeline(
+        &[
+            Action::MouseMove {
+                id: Some("m1".into()),
+                dx: 180,
+                dy: -60,
+                speed: SpeedProfile::Medium,
+                start_ms: Some(0),
+                after: None,
+                delay_ms: None,
+            },
+            Action::MouseButton {
+                id: None,
+                button: MouseButton::Left,
+                mode: ButtonMode::Click,
+                start_ms: None,
+                after: Some("m1".into()),
+                delay_ms: Some(20),
+            },
+        ],
+        &soft_ctx,
+        &mut rng,
+    )
+    .expect("soft_rule must allow click chained after move");
+
+    let last_move_us = move_click
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::MoveRel { .. }))
+        .map(|e| e.time_us)
+        .max()
+        .expect("move events");
+    let first_click_us = move_click
+        .events
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::MouseButton { .. }))
+        .map(|e| e.time_us)
+        .min()
+        .expect("click events");
+    assert!(first_click_us >= last_move_us + 20_000);
+    assert!(move_click.final_held_buttons.is_empty());
+
+    // 2. Single-turn move -> down -> drag -> up
+    let one_turn_drag = compile_timeline(
+        &[
+            Action::MouseMove {
+                id: Some("to_src".into()),
+                dx: 100,
+                dy: 40,
+                speed: SpeedProfile::Medium,
+                start_ms: Some(0),
+                after: None,
+                delay_ms: None,
+            },
+            Action::MouseButton {
+                id: Some("grab".into()),
+                button: MouseButton::Left,
+                mode: ButtonMode::Down,
+                start_ms: None,
+                after: Some("to_src".into()),
+                delay_ms: Some(25),
+            },
+            Action::MouseMove {
+                id: Some("drag".into()),
+                dx: 200,
+                dy: -20,
+                speed: SpeedProfile::Medium,
+                start_ms: None,
+                after: Some("grab".into()),
+                delay_ms: Some(0),
+            },
+            Action::MouseButton {
+                id: None,
+                button: MouseButton::Left,
+                mode: ButtonMode::Up,
+                start_ms: None,
+                after: Some("drag".into()),
+                delay_ms: Some(20),
+            },
+        ],
+        &soft_ctx,
+        &mut rng,
+    )
+    .expect("soft_rule must allow full move->down->drag->up");
+    assert!(one_turn_drag.final_held_buttons.is_empty());
+
+    // 3. Other invariants still enforced under soft_rule
+    let bad_state = compile_timeline(
+        &[
+            Action::MouseMove {
+                id: Some("m1".into()),
+                dx: 50,
+                dy: 0,
+                speed: SpeedProfile::Slow,
+                start_ms: Some(0),
+                after: None,
+                delay_ms: None,
+            },
+            Action::MouseButton {
+                id: None,
+                button: MouseButton::Left,
+                mode: ButtonMode::Up,
+                start_ms: None,
+                after: Some("m1".into()),
+                delay_ms: None,
+            },
+        ],
+        &soft_ctx,
+        &mut rng,
+    )
+    .expect_err("up without held button must still fail under soft_rule");
+    assert_eq!(bad_state.code, ValidationErrorCode::InvalidButtonState);
 }

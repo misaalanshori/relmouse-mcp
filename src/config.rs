@@ -99,6 +99,10 @@ pub struct CliArgs {
     #[arg(long, default_value_t = false)]
     pub disable_epp_toggle: bool,
 
+    /// Relax Invariant 1 so mouse_button actions may follow mouse_move in the same act call.
+    #[arg(long, default_value_t = false)]
+    pub soft_rule: bool,
+
     /// Input injection backend.
     #[arg(long, value_enum, default_value_t = BackendMode::Win32)]
     pub backend: BackendMode,
@@ -128,6 +132,7 @@ pub struct RuntimeConfig {
     pub killswitch: String,
     pub user_override_enabled: bool,
     pub epp_toggle_enabled: bool,
+    pub soft_rule: bool,
     pub backend: BackendMode,
 }
 
@@ -148,6 +153,7 @@ impl From<&CliArgs> for RuntimeConfig {
             user_override_enabled: !args.disable_user_override
                 && args.backend == BackendMode::Win32,
             epp_toggle_enabled: !args.disable_epp_toggle && args.backend == BackendMode::Win32,
+            soft_rule: args.soft_rule,
             backend: args.backend,
         }
     }
@@ -169,6 +175,7 @@ impl Default for RuntimeConfig {
             killswitch: "Ctrl+Alt+Backspace".to_string(),
             user_override_enabled: true,
             epp_toggle_enabled: true,
+            soft_rule: false,
             backend: BackendMode::Win32,
         }
     }

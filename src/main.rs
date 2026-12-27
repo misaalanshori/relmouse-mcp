@@ -133,6 +133,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
         image_format: cfg.image_format,
         jpeg_quality: cfg.jpeg_quality,
         polling_hz: cfg.polling_hz,
+        soft_rule: cfg.soft_rule,
     });
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -150,6 +151,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
             tracing::info!(
                 target_exe = %cfg.target_exe,
                 backend = ?cfg.backend,
+                soft_rule = cfg.soft_rule,
                 "serving relmouse-mcp over stdio"
             );
             serve_stdio(ctx).await
@@ -161,6 +163,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
                 bearer_token = %token,
                 target_exe = %cfg.target_exe,
                 backend = ?cfg.backend,
+                soft_rule = cfg.soft_rule,
                 "serving relmouse-mcp over localhost Streamable HTTP"
             );
             serve_http(ctx, cfg.bind, token, shutdown_rx).await

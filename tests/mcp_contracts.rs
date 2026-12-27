@@ -32,6 +32,10 @@ struct Harness {
 }
 
 fn build_harness(initial: TargetWindowSnapshot) -> Harness {
+    build_harness_with_soft_rule(initial, false)
+}
+
+fn build_harness_with_soft_rule(initial: TargetWindowSnapshot, soft_rule: bool) -> Harness {
     let backend = DryRunRecorderBackend::new();
     let log = backend.log();
     let focus = Arc::new(FakeFocusProvider::new(Some(initial)));
@@ -59,6 +63,7 @@ fn build_harness(initial: TargetWindowSnapshot) -> Harness {
         image_format: ImageFormatChoice::Jpeg,
         jpeg_quality: 88,
         polling_hz: 250,
+        soft_rule,
     });
 
     Harness {
@@ -108,6 +113,7 @@ fn extract_text(block: &ContentBlock) -> &str {
 #[test]
 fn default_runtime_config_uses_balanced_960x540_jpeg_defaults() {
     let cfg = relmouse_mcp::config::RuntimeConfig::default();
+    assert!(!cfg.soft_rule);
     assert_eq!(cfg.capture_width, 960);
     assert_eq!(cfg.capture_height, 540);
     assert_eq!(cfg.image_format, ImageFormatChoice::Jpeg);
@@ -316,6 +322,54 @@ async fn act_returns_structured_errors_for_focus_loss_and_validator_violation() 
     assert!(
         vtxt.contains("button_after_move"),
         "expected button_after_move error, got: {vtxt}"
+    );
+}
+
+#[tokio::test]
+async fn act_allows_move_then_click_when_soft_rule_enabled() {
+    let harness = build_harness_with_soft_rule(snapshot_2d(true), true);
+
+    let res = harness
+        .server
+        .handle_act(ActRequest {
+            actions: vec![
+                Action::MouseMove {
+                    id: Some("m1".into()),
+                    dx: 120,
+                    dy: 40,
+                    speed: SpeedProfile::Medium,
+                    start_ms: Some(0),
+                    after: None,
+                    delay_ms: None,
+                },
+                Action::MouseButton {
+                    id: None,
+                    button: MouseButton::Left,
+                    mode: ButtonMode::Click,
+                    start_ms: None,
+                    after: Some("m1".into()),
+                    delay_ms: Some(25),
+                },
+            ],
+        })
+        .await;
+    assert_ne!(res.is_error, Some(true));
+    let body: ActResponse =
+        serde_json::from_str(extract_text(&res.content[0])).expect("parse ActResponse");
+    assert!(body.completed);
+
+    let events = harness.log.snapshot();
+    let last_move_idx = events
+        .iter()
+        .rposition(|e| matches!(e.event, RecordedEvent::MoveRel { .. }))
+        .expect("move events");
+    let first_btn_idx = events
+        .iter()
+        .position(|e| matches!(e.event, RecordedEvent::MouseButton { .. }))
+        .expect("button events");
+    assert!(
+        first_btn_idx > last_move_idx,
+        "click must dispatch after all move ticks"
     );
 }
 

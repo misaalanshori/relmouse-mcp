@@ -44,6 +44,7 @@ pub(crate) struct ActionInterval {
 /// Returns [`ValidationError`] on the first violated invariant.
 pub(crate) fn validate_structure_and_dag(
     actions: &[Action],
+    soft_rule: bool,
 ) -> Result<ValidatedDag, ValidationError> {
     if actions.is_empty() || actions.len() > MAX_ACTIONS {
         return Err(ValidationError::new(
@@ -144,7 +145,7 @@ pub(crate) fn validate_structure_and_dag(
             let parent_is_move = matches!(actions[parent], Action::MouseMove { .. });
             after_move[idx] = parent_is_move || after_move[parent];
         }
-        if matches!(actions[idx], Action::MouseButton { .. }) && after_move[idx] {
+        if !soft_rule && matches!(actions[idx], Action::MouseButton { .. }) && after_move[idx] {
             return Err(ValidationError::new(
                 ValidationErrorCode::ButtonAfterMove,
                 format!("action[{idx}] is a mouse_button chained after a mouse_move"),
@@ -167,6 +168,7 @@ pub(crate) fn validate_resolved_intervals(
     actions: &[Action],
     intervals: &[ActionInterval],
     initial_held: &[MouseButton],
+    soft_rule: bool,
 ) -> Result<Vec<MouseButton>, ValidationError> {
     let max_end_us = intervals.iter().map(|iv| iv.end_us).max().unwrap_or(0);
     if max_end_us > MAX_TIMELINE_MS * 1_000 {
@@ -187,7 +189,7 @@ pub(crate) fn validate_resolved_intervals(
         .map(|iv| iv.start_us)
         .min();
 
-    if let Some(move_start) = min_move_start_us {
+    if !soft_rule && let Some(move_start) = min_move_start_us {
         for iv in intervals {
             if matches!(actions[iv.action_idx], Action::MouseButton { .. })
                 && (iv.start_us >= move_start || iv.end_us > move_start)

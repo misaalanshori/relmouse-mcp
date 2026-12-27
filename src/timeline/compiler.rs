@@ -17,6 +17,7 @@ pub struct CompileContext {
     pub native_client_height: u32,
     pub polling_hz: u32,
     pub initial_held_buttons: Vec<MouseButton>,
+    pub soft_rule: bool,
 }
 
 impl Default for CompileContext {
@@ -28,6 +29,7 @@ impl Default for CompileContext {
             native_client_height: 720,
             polling_hz: 250,
             initial_held_buttons: Vec::new(),
+            soft_rule: false,
         }
     }
 }
@@ -41,7 +43,7 @@ pub fn compile_timeline(
     ctx: &CompileContext,
     rng: &mut impl Rng,
 ) -> Result<CompiledTimeline, ValidationError> {
-    let dag = validate_structure_and_dag(actions)?;
+    let dag = validate_structure_and_dag(actions, ctx.soft_rule)?;
 
     let scale_x = if ctx.image_width > 0 {
         f64::from(ctx.native_client_width) / f64::from(ctx.image_width)
@@ -207,8 +209,12 @@ pub fn compile_timeline(
         };
     }
 
-    let final_held_buttons =
-        validate_resolved_intervals(actions, &intervals, &ctx.initial_held_buttons)?;
+    let final_held_buttons = validate_resolved_intervals(
+        actions,
+        &intervals,
+        &ctx.initial_held_buttons,
+        ctx.soft_rule,
+    )?;
 
     events.sort_by_key(|ev| (ev.time_us, event_order_key(ev.kind)));
     let total_duration_us = events.last().map_or(0, |e| e.time_us);
