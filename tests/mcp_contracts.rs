@@ -137,8 +137,12 @@ async fn observe_returns_image_and_metadata_for_visible_2d_and_locked_3d() {
     assert_eq!(res.content.len(), 2);
     assert!(matches!(res.content[0], ContentBlock::Image(_)));
 
-    let meta: ObserveMetadata =
-        serde_json::from_str(extract_text(&res.content[1])).expect("parse ObserveMetadata");
+    let meta_json = extract_text(&res.content[1]);
+    assert!(
+        meta_json.contains(r#""cursor_mode":"visible_2d""#),
+        "expected exact wire value visible_2d, got: {meta_json}"
+    );
+    let meta: ObserveMetadata = serde_json::from_str(meta_json).expect("parse ObserveMetadata");
     assert_eq!(meta.image_width, 1280);
     assert_eq!(meta.image_height, 720);
     assert_eq!(meta.native_client_width, 1920);
@@ -161,8 +165,13 @@ async fn observe_returns_image_and_metadata_for_visible_2d_and_locked_3d() {
             draw_cursor_hint: true,
         })
         .await;
+    let meta3d_json = extract_text(&res3d.content[1]);
+    assert!(
+        meta3d_json.contains(r#""cursor_mode":"locked_3d""#),
+        "expected exact wire value locked_3d, got: {meta3d_json}"
+    );
     let meta3d: ObserveMetadata =
-        serde_json::from_str(extract_text(&res3d.content[1])).expect("parse ObserveMetadata 3d");
+        serde_json::from_str(meta3d_json).expect("parse ObserveMetadata 3d");
     assert_eq!(meta3d.cursor_mode, CursorMode::Locked3D);
     assert!(meta3d.cursor_pos_image.is_none());
 }

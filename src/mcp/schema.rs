@@ -32,9 +32,10 @@ const fn default_true() -> bool {
 
 /// Cursor visibility mode reported by `observe`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
 pub enum CursorMode {
+    #[serde(rename = "visible_2d")]
     Visible2D,
+    #[serde(rename = "locked_3d")]
     Locked3D,
 }
 
