@@ -1,0 +1,53 @@
+[package]
+name = "relmouse-mcp"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Relative-only natural mouse and keyboard MCP server for Honkai: Star Rail"
+
+[features]
+default = []
+esp32-hid = ["dep:serialport"]
+
+[dependencies]
+rmcp = { version = "3.17", features = [
+    "server",
+    "macros",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rand = "0.10"
+rand_chacha = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "rayon"] }
+base64 = "0.23"
+serialport = { version = "4.10", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-capture = "2.0"
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

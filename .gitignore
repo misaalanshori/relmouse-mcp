@@ -1,0 +1,23 @@
+# Rust build artifacts
+target/
+
+# Offline dry-run and calibration dumps
+traces/
+*.csv
+*.jsonl
+calibration_frames/
+*.png
+*.jpg
+test_sendinput.py
+
+# Runtime state & local secrets
+epp_backup.json
+*.token
+.env
+.env.*
+
+# Editor and OS scratch files
+.vscode/
+.idea/
+Thumbs.db
+*.swp
