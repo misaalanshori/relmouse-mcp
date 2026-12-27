@@ -30,7 +30,7 @@ In Arcadian Chronicles, Domains are drawn from a **Deck** (Draw Pile -> Discard 
    7. **Combat / Encounter** (safe for strong Auto-Battle squads; slower than Reward/Wealth).
    8. **Adventure** (**AVOID by default**—time-sensitive reflex minigames perform poorly over LLM round-trips unless the user explicitly enables Adventure domains).
    9. **Boss / Respite** (mandatory progression).
-4. Select the chosen Waypoint Pass using verify-before-click (`mouse_move` -> `observe` highlight -> `click` -> move to Confirm -> `observe` -> `click`).
+4. Select the chosen Waypoint Pass using `relmouse-control-protocol` Section 4 (single-turn `move -> click` when `soft_rule: true`, or 2-turn verify-before-click when `soft_rule: false`), then click Confirm.
 
 ## 3. Card Picking Priorities (Miracles, Equations, Blessings, Curios)
 Always read card text from `observe` before moving. Never blind-click.
@@ -63,7 +63,7 @@ Approach the Workbench (`F`). Two primary functions:
 3. Exit cleanly with `Escape` once done.
 
 ## 5. Run Completion, Save Files & Loop Termination
-1. After defeating the Plane 3 Boss, click through the completion summary screens (`visible_2d`, verify-before-click).
+1. After defeating the Plane 3 Boss, click through the completion summary screens (`visible_2d`; follow `relmouse-control-protocol` Section 4).
 2. **Save File Prompt:** If the user configured a target Save File slot for Planar Ornament Extraction, overwrite that designated slot; otherwise save to an empty slot or skip overwrite if all slots are full and no slot was specified.
 3. **Planar Ornament Extraction (only if user requested Relic farming):** Load the chosen Save File -> verify Trailblaze Power / Immersifiers -> enter Boss -> Auto-Battle poll -> claim -> repeat until requested run count is reached.
 4. **Stop Condition:** Check weekly Synchronicity / Cyclical completion or the user's configured run cap. Halt and report final Synchronicity level and run count when complete.

@@ -42,7 +42,7 @@ Use alongside `relmouse-control-protocol` and `hsr-navigation-and-combat`. Deter
 These modes replace linear portals with a **2D Plane Map** (`visible_2d`) navigated tile-by-tile between 3D rooms:
 1. **Domain Tile Selection:** Hover and inspect adjacent unlocked tiles on the Plane board before moving. Prioritize `Reward` -> `Transaction` -> `Occurrence` -> `Combat` (avoid `Adventure` unless enabled).
 2. **Audience Dice / Custom Dice:**
-   - Before moving to the next tile, roll the Dice when prompted (`visible_2d`, verify-before-click on Roll button).
+   - Before moving to the next tile, roll the Dice when prompted (`visible_2d`; click Roll following `relmouse-control-protocol` Section 4).
    - Read the rolled Dice face effect and click the valid highlighted target tile if the die requires choosing a tile, then click Confirm.
    - Watch the **Countdown** counter (top-left): avoid going deep into negative **Planar Disarray** unless running a specific Disarray-scaling strategy.
 3. **Gold and Gears Cognition Value:** If the user is farming a specific chapter unlock, keep Cognition Value within the target range shown on the top gauge when choosing Occurrence/Beacon options.

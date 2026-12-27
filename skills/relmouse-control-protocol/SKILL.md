@@ -15,6 +15,7 @@ Before emitting any `act`, read every field in the JSON metadata block returned 
 - `target_focused`: Must be `true` before calling `act`. If `false`, halt immediately and ask the user to focus the game window.
 - `held_buttons`: Lists any mouse button currently held across turns (e.g., `["left"]` mid-drag).
 - `drag_ttl_remaining_ms`: Milliseconds remaining before the 20-second watchdog auto-releases a held button.
+- `soft_rule`: Boolean indicating whether the server was launched with `--soft-rule`. When `true`, `mouse_button` may follow `mouse_move` in a single `act` call for normal UI clicks; when `false`, the strict 2-turn verify-before-click rule is enforced.
 - `recent_events`: Check for `{ "type": "auto_released", "button": "left", "reason": "ttl_expired" }`. If present, never assume a drag completed—re-inspect the screenshot and restart the drag from Turn 1.
 
 ## 2. Image-Space Delta Formula (`visible_2d`)
@@ -31,14 +32,18 @@ dy = target_y - cursor_pos_image.y
 | `80–300 px` UI navigation or board drag | `"medium"` | Natural wrist arc, ~35% small/large overshoot + correction |
 | `< 80 px` final alignment / nudge | `"slow"` | Gentle arc, high precision, 0% overshoot |
 
-## 4. Strict Verify-Before-Click Loop (Enforced by Validator)
-By default, the server **rejects** any `act` that schedules a `mouse_button` (`click`, `down`, or `up`) at, after, or chained `after` a `mouse_move`. When the server is launched with `--soft-rule`, single-turn move-then-click/drag is permitted while all other safety invariants remain enforced.
-- **Turn A (Move):**
-  `act([mouse_move(dx, dy, speed)])` -> call `observe`.
-  Confirm the cursor ring/highlight sits squarely inside the intended button bounds.
-- **Turn B (Click, optionally pre-position next):**
-  `act([mouse_button("left", "click", start_ms: 0)])`
-  (Optionally chain a `mouse_move` `after` the click to start moving toward the next control.)
+## 4. Clicking Policy (Adapts to `observe.soft_rule`)
+Check `soft_rule` in the JSON metadata returned by `observe`:
+- **When `soft_rule: true` (Normal UI buttons & cards):** You may chain `move -> click` in one turn:
+  `act([mouse_move(dx, dy, speed, id: "m1"), mouse_button("left", "click", after: "m1", delay_ms: 25)])` -> call `observe`.
+  (Always still use the 3-turn drag protocol in Section 5 for risky drop zones like Currency Wars units near Sell buttons.)
+- **When `soft_rule: false` (Strict Verify-Before-Click, enforced by validator):** The server **rejects** any `act` that schedules a `mouse_button` (`click`, `down`, or `up`) at, after, or chained `after` a `mouse_move`:
+  - **Turn A (Move):**
+    `act([mouse_move(dx, dy, speed)])` -> call `observe`.
+    Confirm the cursor ring/highlight sits squarely inside the intended button bounds.
+  - **Turn B (Click, optionally pre-position next):**
+    `act([mouse_button("left", "click", start_ms: 0)])`
+    (Optionally chain a `mouse_move` `after` the click to start moving toward the next control.)
 
 ## 5. Strict 3-Turn Cross-Sequence Drag Protocol
 1. **Turn 1 (Hover Source):**

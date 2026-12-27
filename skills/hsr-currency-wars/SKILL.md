@@ -44,7 +44,7 @@ Every unit card shows a position icon:
 ## 4. Investment Environments, Strategies & Supply Nodes
 - **Investment Environment (Opening):** Refresh replaces **all 3 choices at once**. Prefer economy/interest, extra deployment slot, or Bond-aligned buffs.
 - **Investment Strategies:** Each of the 3 options can be refreshed **individually**. Note that **Gold** strategies increase run difficulty by `+3` and **Prismatic** by `+6`—pick high-value synergies only if your squad can comfortably meet Action Value clear limits.
-- **Supply / Reward Nodes:** Inspect offered Equipment/Coins/Units before selecting; confirm selection with verify-before-click.
+- **Supply / Reward Nodes:** Inspect offered Equipment/Coins/Units before selecting; click following `relmouse-control-protocol` Section 4 (single-turn `move -> click` allowed when `soft_rule: true`).
 
 ## 5. Equipment Synthesis & Assignment (3-Turn Drag)
 - Each character holds up to **3 Equipment items** (shown as small icons underneath the character).
@@ -57,6 +57,6 @@ Every unit card shows a position icon:
 
 ## 6. Combat Phase Loop
 1. Confirm deployment cap is full (`deployed == max_slots`), no stray units sit un-deployed when slots are open, and key Equipment is equipped.
-2. Verify-click **Start Battle** (bottom-right).
+2. Click **Start Battle** (bottom-right) following `relmouse-control-protocol` Section 4.
 3. Once combat starts, follow `hsr-navigation-and-combat` Section 6 (ensure 2x Speed `B` and Auto-Battle `V` are ON, then poll `observe` every 5–8 seconds until the next management/reward screen returns).
 4. After Plane 3 Boss victory, click through reward summaries, check Weekly Currency Wars Point / Ascension target, and either start the next configured run or halt and report final Rank + Squad HP.
