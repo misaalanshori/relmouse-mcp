@@ -1,4 +1,4 @@
-//! Output-backend abstraction, keyboard scan-code/HID tables, and implementations.
+//! Output-backend abstraction, keyboard scan-code table, and implementations.
 
 pub mod dry_run;
 
@@ -16,17 +16,6 @@ pub enum MouseButton {
     Left,
     /// Secondary right mouse button.
     Right,
-}
-
-impl MouseButton {
-    /// Returns the HID mouse button bitmask value (`1` for left, `2` for right).
-    #[must_use]
-    pub const fn hid_bit(self) -> u8 {
-        match self {
-            Self::Left => 0x01,
-            Self::Right => 0x02,
-        }
-    }
 }
 
 /// Allowed keyboard keys matching the strict MCP enum whitelist.
@@ -135,41 +124,6 @@ impl KeyCode {
             Self::Right => (0x4D, true),
         }
     }
-
-    /// Returns the USB HID Keyboard/Keypad page (`0x07`) usage ID.
-    #[must_use]
-    pub const fn hid_usage_id(self) -> u8 {
-        match self {
-            Self::A => 0x04,
-            Self::B => 0x05,
-            Self::C => 0x06,
-            Self::D => 0x07,
-            Self::E => 0x08,
-            Self::F => 0x09,
-            Self::M => 0x10,
-            Self::Q => 0x14,
-            Self::R => 0x15,
-            Self::S => 0x16,
-            Self::T => 0x17,
-            Self::V => 0x19,
-            Self::W => 0x1A,
-            Self::Key1 => 0x1E,
-            Self::Key2 => 0x1F,
-            Self::Key3 => 0x20,
-            Self::Key4 => 0x21,
-            Self::Enter => 0x28,
-            Self::Escape => 0x29,
-            Self::Tab => 0x2B,
-            Self::Space => 0x2C,
-            Self::Right => 0x4F,
-            Self::Left => 0x50,
-            Self::Down => 0x51,
-            Self::Up => 0x52,
-            Self::Ctrl => 0xE0,
-            Self::Shift => 0xE1,
-            Self::Alt => 0xE2,
-        }
-    }
 }
 
 /// Errors emitted by an [`InputBackend`].
@@ -182,9 +136,6 @@ pub enum BackendError {
         expected: usize,
         message: String,
     },
-    /// Serial HID transport failed.
-    #[error("serial hid error: {0}")]
-    Serial(String),
     /// Backend reported an unexpected OS error.
     #[error("backend io error: {0}")]
     Io(#[from] std::io::Error),
@@ -234,22 +185,15 @@ mod tests {
     use super::KeyCode;
 
     #[test]
-    fn all_keycodes_have_unique_nonzero_scan_codes_and_hid_usages() {
+    fn all_keycodes_have_unique_nonzero_scan_codes() {
         let mut scan_codes = HashSet::new();
-        let mut hid_usages = HashSet::new();
 
         for key in KeyCode::ALL {
             let (scan, _ext) = key.scan_code();
-            let usage = key.hid_usage_id();
             assert_ne!(scan, 0, "scan code must be non-zero for {key:?}");
-            assert_ne!(usage, 0, "HID usage must be non-zero for {key:?}");
             assert!(
                 scan_codes.insert(key.scan_code()),
                 "duplicate scan code for {key:?}"
-            );
-            assert!(
-                hid_usages.insert(usage),
-                "duplicate HID usage id for {key:?}"
             );
         }
     }

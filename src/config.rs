@@ -26,8 +26,6 @@ pub enum BackendMode {
     Win32,
     /// Deterministic in-memory recorder backend emitting no real OS input.
     DryRun,
-    /// Hardware USB HID fallback via ESP32-S2 over USB-CDC serial.
-    Esp32,
 }
 
 /// Encoded image format returned by `observe`.
@@ -105,10 +103,6 @@ pub struct CliArgs {
     #[arg(long, value_enum, default_value_t = BackendMode::Win32)]
     pub backend: BackendMode,
 
-    /// Serial COM port for `--backend esp32` (requires `--features esp32-hid`).
-    #[arg(long)]
-    pub com: Option<String>,
-
     /// Run live calibration diagnostics against the target window and exit.
     #[arg(long, default_value_t = false)]
     pub calibrate: bool,
@@ -135,7 +129,6 @@ pub struct RuntimeConfig {
     pub user_override_enabled: bool,
     pub epp_toggle_enabled: bool,
     pub backend: BackendMode,
-    pub com_port: Option<String>,
 }
 
 impl From<&CliArgs> for RuntimeConfig {
@@ -156,7 +149,6 @@ impl From<&CliArgs> for RuntimeConfig {
                 && args.backend == BackendMode::Win32,
             epp_toggle_enabled: !args.disable_epp_toggle && args.backend == BackendMode::Win32,
             backend: args.backend,
-            com_port: args.com.clone(),
         }
     }
 }
@@ -178,7 +170,6 @@ impl Default for RuntimeConfig {
             user_override_enabled: true,
             epp_toggle_enabled: true,
             backend: BackendMode::Win32,
-            com_port: None,
         }
     }
 }

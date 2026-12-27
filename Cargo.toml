@@ -5,10 +5,6 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Relative-only natural mouse and keyboard MCP server for Honkai: Star Rail"
 
-[features]
-default = []
-esp32-hid = ["dep:serialport"]
-
 [dependencies]
 rmcp = { version = "3.17", features = [
     "server",
@@ -30,7 +26,6 @@ rand = "0.10"
 rand_chacha = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "rayon"] }
 base64 = "0.23"
-serialport = { version = "4.10", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-capture = "2.0"
