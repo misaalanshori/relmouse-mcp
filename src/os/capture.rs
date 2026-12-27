@@ -178,21 +178,21 @@ fn draw_cursor_ring(img: &mut RgbaImage, cx: i32, cy: i32) {
     let magenta = Rgba([255, 0, 220, 255]);
     let cyan = Rgba([0, 255, 255, 255]);
 
-    for dy in -16..=16_i32 {
-        for dx in -16..=16_i32 {
+    for dy in -12..=12_i32 {
+        for dx in -12..=12_i32 {
             let px = cx + dx;
             let py = cy + dy;
             if px < 0 || py < 0 || px >= w || py >= h {
                 continue;
             }
             let r2 = dx * dx + dy * dy;
-            if (100..=144).contains(&r2) {
+            if (64..=100).contains(&r2) {
                 img.put_pixel(px as u32, py as u32, magenta);
-            } else if (64..=99).contains(&r2) {
+            } else if (36..=63).contains(&r2) {
                 img.put_pixel(px as u32, py as u32, cyan);
-            } else if ((dx.abs() <= 1 && (5..=16).contains(&dy.abs()))
-                || (dy.abs() <= 1 && (5..=16).contains(&dx.abs())))
-                && r2 <= 256
+            } else if ((dx.abs() <= 1 && (4..=12).contains(&dy.abs()))
+                || (dy.abs() <= 1 && (4..=12).contains(&dx.abs())))
+                && r2 <= 144
             {
                 img.put_pixel(px as u32, py as u32, magenta);
             }

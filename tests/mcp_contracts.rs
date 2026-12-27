@@ -106,6 +106,24 @@ fn extract_text(block: &ContentBlock) -> &str {
 }
 
 #[test]
+fn default_runtime_config_uses_balanced_960x540_jpeg_defaults() {
+    let cfg = relmouse_mcp::config::RuntimeConfig::default();
+    assert_eq!(cfg.capture_width, 960);
+    assert_eq!(cfg.capture_height, 540);
+    assert_eq!(cfg.image_format, ImageFormatChoice::Jpeg);
+    assert_eq!(cfg.jpeg_quality, 80);
+    assert_eq!(
+        relmouse_mcp::os::capture::fit_dimensions(
+            1920,
+            1080,
+            cfg.capture_width,
+            cfg.capture_height
+        ),
+        (960, 540)
+    );
+}
+
+#[test]
 fn exposes_strictly_observe_and_act_tools_with_closed_schemas() {
     let tools = list_server_tools();
     let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();

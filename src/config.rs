@@ -64,11 +64,11 @@ pub struct CliArgs {
     pub target_exe: String,
 
     /// Maximum `observe` output image width in pixels.
-    #[arg(long, default_value_t = 1280)]
+    #[arg(long, default_value_t = 960)]
     pub capture_width: u32,
 
     /// Maximum `observe` output image height in pixels.
-    #[arg(long, default_value_t = 720)]
+    #[arg(long, default_value_t = 540)]
     pub capture_height: u32,
 
     /// Encoded image format for `observe`.
@@ -76,7 +76,7 @@ pub struct CliArgs {
     pub image_format: ImageFormatChoice,
 
     /// JPEG quality (1-100) when `--image-format jpeg`.
-    #[arg(long, default_value_t = 88, value_parser = clap::value_parser!(u8).range(1..=100))]
+    #[arg(long, default_value_t = 80, value_parser = clap::value_parser!(u8).range(1..=100))]
     pub jpeg_quality: u8,
 
     /// Nominal trajectory polling rate in Hz (e.g. 125, 250, 500).
@@ -160,10 +160,10 @@ impl Default for RuntimeConfig {
             bind: SocketAddr::from(([127, 0, 0, 1], 8765)),
             token: None,
             target_exe: "StarRail.exe".to_string(),
-            capture_width: 1280,
-            capture_height: 720,
+            capture_width: 960,
+            capture_height: 540,
             image_format: ImageFormatChoice::Jpeg,
-            jpeg_quality: 88,
+            jpeg_quality: 80,
             polling_hz: 250,
             drag_ttl_ms: 20_000,
             killswitch: "Ctrl+Alt+Backspace".to_string(),
