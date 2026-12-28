@@ -37,7 +37,11 @@ Logs go strictly to `stderr` so `stdout` stays clean for MCP JSON-RPC.
 When Honkai: Star Rail runs elevated, launch `relmouse-mcp.exe` once as Administrator in HTTP mode so an un-elevated MCP client can connect over localhost with a per-launch random bearer token:
 
 ```powershell
-.\target\release\relmouse-mcp.exe --transport http --bind 127.0.0.1:8765
+# Scoped to a specific executable window:
+.\target\release\relmouse-mcp.exe --transport http --bind 127.0.0.1:8765 --target-exe StarRail.exe
+
+# Or full primary-monitor control:
+.\target\release\relmouse-mcp.exe --transport http --bind 127.0.0.1:8765 --fullscreen
 ```
 
 The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are printed to `stderr`. Pass `Authorization: Bearer <token>` on every request (or supply `--token <value>`).
@@ -49,7 +53,8 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 | `--transport` | `stdio` | `stdio` or `http` |
 | `--bind` | `127.0.0.1:8765` | Bind address for `--transport http` |
 | `--token` | random 32-byte hex | Optional explicit bearer token for HTTP mode |
-| `--target-exe` | `StarRail.exe` | Case-insensitive target game executable name |
+| `--target-exe` | required* | Case-insensitive target executable name (*required unless `--fullscreen` is set) |
+| `--fullscreen` | `false` | Capture and control the full primary monitor (mutually exclusive with `--target-exe`) |
 | `--capture-width` / `--capture-height` | `960` / `540` | Max `observe` output dimensions (aspect-preserving) |
 | `--image-format` | `jpeg` | `jpeg` or `png` (`--jpeg-quality`, default `80`) |
 | `--polling-hz` | `250` | Trajectory polling rate (50–1000 Hz) |
@@ -65,7 +70,7 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 ### Live Calibration
 
 ```powershell
-.\target\release\relmouse-mcp.exe --calibrate
+.\target\release\relmouse-mcp.exe --target-exe StarRail.exe --calibrate
 ```
 
 Runs:
