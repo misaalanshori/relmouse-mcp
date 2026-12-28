@@ -18,26 +18,26 @@ use crate::planner::{SpeedProfile, plan_mouse_move};
 /// # Errors
 /// Returns an error if Win32 input/EPP calls fail or the user aborts stdin.
 pub fn run_calibration(cfg: &RuntimeConfig) -> anyhow::Result<()> {
-    let focus = Win32FocusProvider::new(&cfg.target_exe);
+    let focus = Win32FocusProvider::from_target(&cfg.target);
     let mut stderr = io::stderr();
 
     writeln!(stderr, "=== relmouse-mcp --calibrate ===")?;
-    writeln!(stderr, "Target executable: {}", cfg.target_exe)?;
+    writeln!(stderr, "Target mode: {}", cfg.target)?;
     writeln!(
         stderr,
-        "1. Focus '{}' in a 2D menu (cursor visible), then press Enter...",
-        cfg.target_exe
+        "1. Focus target ({}) in a 2D menu (cursor visible), then press Enter...",
+        cfg.target
     )?;
     stderr.flush()?;
     wait_for_enter()?;
 
     let snap = focus
         .snapshot()
-        .ok_or_else(|| anyhow::anyhow!("target window '{}' not found", cfg.target_exe))?;
+        .ok_or_else(|| anyhow::anyhow!("target '{}' not found", cfg.target))?;
     if !snap.is_focused {
         anyhow::bail!(
-            "target window '{}' is not focused; click inside it and re-run --calibrate",
-            cfg.target_exe
+            "target '{}' is not focused; click inside it and re-run --calibrate",
+            cfg.target
         );
     }
 
@@ -133,7 +133,7 @@ pub fn run_calibration(cfg: &RuntimeConfig) -> anyhow::Result<()> {
     writeln!(
         stderr,
         "Switch '{}' into 3D overworld exploration (locked_3d), then press Enter to pan dx=+500...",
-        cfg.target_exe
+        cfg.target
     )?;
     stderr.flush()?;
     wait_for_enter()?;

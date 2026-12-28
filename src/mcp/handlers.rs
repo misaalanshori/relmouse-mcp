@@ -74,8 +74,8 @@ impl RelmouseMcpServer {
         let Some(snapshot) = self.ctx.focus.snapshot() else {
             return err_result(
                 "target_window_not_found",
-                "no visible target game window found",
-                "launch Honkai: Star Rail and verify --target-exe matches its executable name",
+                "no visible target window or display found",
+                "launch the target application and verify --target-exe matches its executable name, or restart with --fullscreen",
             );
         };
 
@@ -158,15 +158,15 @@ impl RelmouseMcpServer {
         let Some(snapshot) = self.ctx.focus.snapshot() else {
             return err_result(
                 "target_window_not_focused",
-                "target game window not found",
-                "focus Honkai: Star Rail before calling act",
+                "target window or display not found",
+                "focus the target application before calling act, or restart with --fullscreen",
             );
         };
         if !snapshot.is_focused {
             return err_result(
                 "target_window_not_focused",
-                "target game window is not in the foreground",
-                "stop and ask the user to refocus Honkai: Star Rail before retrying",
+                "target window is not in the foreground",
+                "stop and ask the user to refocus the target window before retrying",
             );
         }
 
@@ -215,8 +215,8 @@ impl RelmouseMcpServer {
                 Ok(Err(SchedulerError::TargetNotFocused)) => {
                     return err_result(
                         "target_window_not_focused",
-                        "target game window lost foreground focus",
-                        "stop and ask the user to refocus Honkai: Star Rail",
+                        "target window lost foreground focus",
+                        "stop and ask the user to refocus the target window",
                     );
                 }
                 Ok(Err(err)) => {

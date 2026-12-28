@@ -1,10 +1,29 @@
 //! CLI and runtime configuration for `relmouse-mcp`.
 
+use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::{Parser, ValueEnum};
 use serde::{Deserialize, Serialize};
+
+/// Target window / display mode for capture and focus verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetMode {
+    /// Capture and focus-guard a specific window matching the executable filename.
+    Executable(String),
+    /// Capture the full primary monitor with no single-process focus restriction.
+    Fullscreen,
+}
+
+impl fmt::Display for TargetMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Executable(exe) => write!(f, "exe:{exe}"),
+            Self::Fullscreen => f.write_str("fullscreen"),
+        }
+    }
+}
 
 /// MCP transport selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize)]
@@ -59,9 +78,13 @@ pub struct CliArgs {
     #[arg(long)]
     pub token: Option<String>,
 
-    /// Target game executable filename (case-insensitive match).
-    #[arg(long, default_value = "StarRail.exe")]
-    pub target_exe: String,
+    /// Target game executable filename (case-insensitive match). Required unless `--fullscreen` is set.
+    #[arg(long, conflicts_with = "fullscreen")]
+    pub target_exe: Option<String>,
+
+    /// Control and capture the full primary monitor instead of restricting to one executable.
+    #[arg(long, default_value_t = false, conflicts_with = "target_exe")]
+    pub fullscreen: bool,
 
     /// Maximum `observe` output image width in pixels.
     #[arg(long, default_value_t = 960)]
@@ -122,7 +145,7 @@ pub struct RuntimeConfig {
     pub transport: TransportMode,
     pub bind: SocketAddr,
     pub token: Option<String>,
-    pub target_exe: String,
+    pub target: TargetMode,
     pub capture_width: u32,
     pub capture_height: u32,
     pub image_format: ImageFormatChoice,
@@ -136,13 +159,35 @@ pub struct RuntimeConfig {
     pub backend: BackendMode,
 }
 
-impl From<&CliArgs> for RuntimeConfig {
-    fn from(args: &CliArgs) -> Self {
-        Self {
+impl TryFrom<&CliArgs> for RuntimeConfig {
+    type Error = String;
+
+    fn try_from(args: &CliArgs) -> Result<Self, Self::Error> {
+        let target = match (args.target_exe.as_deref(), args.fullscreen) {
+            (Some(raw), false) => {
+                let exe = raw.trim();
+                if exe.is_empty() {
+                    return Err("--target-exe must not be empty".to_string());
+                }
+                TargetMode::Executable(exe.to_string())
+            }
+            (None, true) => TargetMode::Fullscreen,
+            (None, false) => {
+                return Err(
+                    "missing target mode: pass either --target-exe <EXE> (e.g. --target-exe StarRail.exe) or --fullscreen"
+                        .to_string(),
+                );
+            }
+            (Some(_), true) => {
+                return Err("pass either --target-exe or --fullscreen, not both".to_string());
+            }
+        };
+
+        Ok(Self {
             transport: args.transport,
             bind: args.bind,
             token: args.token.clone(),
-            target_exe: args.target_exe.clone(),
+            target,
             capture_width: args.capture_width,
             capture_height: args.capture_height,
             image_format: args.image_format,
@@ -155,7 +200,7 @@ impl From<&CliArgs> for RuntimeConfig {
             epp_toggle_enabled: !args.disable_epp_toggle && args.backend == BackendMode::Win32,
             soft_rule: args.soft_rule,
             backend: args.backend,
-        }
+        })
     }
 }
 
@@ -165,7 +210,7 @@ impl Default for RuntimeConfig {
             transport: TransportMode::Stdio,
             bind: SocketAddr::from(([127, 0, 0, 1], 8765)),
             token: None,
-            target_exe: "StarRail.exe".to_string(),
+            target: TargetMode::Fullscreen,
             capture_width: 960,
             capture_height: 540,
             image_format: ImageFormatChoice::Jpeg,
@@ -178,5 +223,51 @@ impl Default for RuntimeConfig {
             soft_rule: false,
             backend: BackendMode::Win32,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::{CliArgs, RuntimeConfig, TargetMode};
+
+    #[test]
+    fn requires_either_target_exe_or_fullscreen() {
+        let args = CliArgs::try_parse_from(["relmouse-mcp"]).expect("parse cli");
+        let err = RuntimeConfig::try_from(&args).expect_err("must fail without target mode");
+        assert!(err.contains("--target-exe") && err.contains("--fullscreen"));
+    }
+
+    #[test]
+    fn rejects_both_target_exe_and_fullscreen() {
+        assert!(
+            CliArgs::try_parse_from([
+                "relmouse-mcp",
+                "--target-exe",
+                "StarRail.exe",
+                "--fullscreen"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn accepts_target_exe_or_fullscreen() {
+        let exe_args =
+            CliArgs::try_parse_from(["relmouse-mcp", "--target-exe", "StarRail.exe"]).unwrap();
+        let exe_cfg = RuntimeConfig::try_from(&exe_args).unwrap();
+        assert_eq!(
+            exe_cfg.target,
+            TargetMode::Executable("StarRail.exe".into())
+        );
+
+        let fs_args = CliArgs::try_parse_from(["relmouse-mcp", "--fullscreen"]).unwrap();
+        let fs_cfg = RuntimeConfig::try_from(&fs_args).unwrap();
+        assert_eq!(fs_cfg.target, TargetMode::Fullscreen);
+
+        let sample_args =
+            CliArgs::try_parse_from(["relmouse-mcp", "--dry-run-sample", "out.csv"]).unwrap();
+        assert!(sample_args.dry_run_sample.is_some());
     }
 }

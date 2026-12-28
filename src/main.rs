@@ -37,13 +37,14 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = CliArgs::parse();
-    let cfg = RuntimeConfig::from(&args);
 
     if let Some(path) = args.dry_run_sample.as_deref() {
-        write_dry_run_samples(path, cfg.polling_hz)?;
+        write_dry_run_samples(path, args.polling_hz)?;
         tracing::info!(path = %path.display(), "wrote 20 synthetic trajectory samples");
         return Ok(());
     }
+
+    let cfg = RuntimeConfig::try_from(&args).map_err(anyhow::Error::msg)?;
 
     if args.calibrate {
         return run_calibration(&cfg);
@@ -91,7 +92,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
         None
     };
 
-    let focus: Arc<dyn FocusProvider> = Arc::new(Win32FocusProvider::new(&cfg.target_exe));
+    let focus: Arc<dyn FocusProvider> = Arc::new(Win32FocusProvider::from_target(&cfg.target));
     let capture: Arc<dyn FrameCapture> = match cfg.backend {
         BackendMode::Win32 => Arc::new(WgcFrameCapture),
         BackendMode::DryRun => Arc::new(FakeFrameCapture::solid(
@@ -149,7 +150,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
     let result = match cfg.transport {
         TransportMode::Stdio => {
             tracing::info!(
-                target_exe = %cfg.target_exe,
+                target = %cfg.target,
                 backend = ?cfg.backend,
                 soft_rule = cfg.soft_rule,
                 "serving relmouse-mcp over stdio"
@@ -161,7 +162,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
             tracing::info!(
                 endpoint = %format!("http://{}/mcp", cfg.bind),
                 bearer_token = %token,
-                target_exe = %cfg.target_exe,
+                target = %cfg.target,
                 backend = ?cfg.backend,
                 soft_rule = cfg.soft_rule,
                 "serving relmouse-mcp over localhost Streamable HTTP"

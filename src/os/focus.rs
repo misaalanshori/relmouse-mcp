@@ -22,13 +22,24 @@ pub enum CursorState {
     Locked3D,
 }
 
-/// Live snapshot of the target game window.
+/// Sentinel `hwnd` value representing full primary-monitor capture mode.
+pub const FULLSCREEN_HWND: isize = 0;
+
+/// Live snapshot of the target game window or primary monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TargetWindowSnapshot {
     pub hwnd: isize,
     pub client_rect: ClientRect,
     pub is_focused: bool,
     pub cursor: CursorState,
+}
+
+impl TargetWindowSnapshot {
+    /// Returns `true` when this snapshot represents full primary-monitor mode.
+    #[must_use]
+    pub const fn is_fullscreen(&self) -> bool {
+        self.hwnd == FULLSCREEN_HWND
+    }
 }
 
 /// Abstraction for querying target game window focus, client geometry, and cursor state.
@@ -70,11 +81,18 @@ impl FocusProvider for FakeFocusProvider {
     }
 }
 
-/// Production Win32 [`FocusProvider`] matching a configured executable name.
+#[cfg(windows)]
+#[derive(Debug, Clone)]
+enum Win32Target {
+    Executable(String),
+    Fullscreen,
+}
+
+/// Production Win32 [`FocusProvider`] matching a configured executable name or primary monitor.
 #[cfg(windows)]
 #[derive(Debug, Clone)]
 pub struct Win32FocusProvider {
-    target_exe_lower: String,
+    target: Win32Target,
 }
 
 #[cfg(windows)]
@@ -83,7 +101,18 @@ impl Win32FocusProvider {
     #[must_use]
     pub fn new(target_exe: impl Into<String>) -> Self {
         Self {
-            target_exe_lower: target_exe.into().to_ascii_lowercase(),
+            target: Win32Target::Executable(target_exe.into().to_ascii_lowercase()),
+        }
+    }
+
+    /// Creates a Win32 focus provider from a validated [`crate::config::TargetMode`].
+    #[must_use]
+    pub fn from_target(target: &crate::config::TargetMode) -> Self {
+        match target {
+            crate::config::TargetMode::Executable(exe) => Self::new(exe.clone()),
+            crate::config::TargetMode::Fullscreen => Self {
+                target: Win32Target::Fullscreen,
+            },
         }
     }
 }
@@ -92,50 +121,102 @@ impl Win32FocusProvider {
 impl FocusProvider for Win32FocusProvider {
     fn snapshot(&self) -> Option<TargetWindowSnapshot> {
         use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+        use windows_sys::Win32::Graphics::Gdi::{
+            ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+            MonitorFromPoint,
+        };
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             CURSOR_SHOWING, CURSORINFO, EnumWindows, GetClientRect, GetCursorInfo,
             GetForegroundWindow, IsWindowVisible,
         };
 
+        if matches!(self.target, Win32Target::Fullscreen) {
+            // SAFETY: Querying the primary monitor handle using origin point.
+            let hmon = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+            if hmon.is_null() {
+                return None;
+            }
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                rcMonitor: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                rcWork: RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                dwFlags: 0,
+            };
+            // SAFETY: `cbSize` is initialized as required by `GetMonitorInfoW`.
+            if unsafe { GetMonitorInfoW(hmon, &raw mut mi) } == 0 {
+                return None;
+            }
+            let width = mi.rcMonitor.right.saturating_sub(mi.rcMonitor.left).max(0) as u32;
+            let height = mi.rcMonitor.bottom.saturating_sub(mi.rcMonitor.top).max(0) as u32;
+            if width == 0 || height == 0 {
+                return None;
+            }
+            let client_rect = ClientRect {
+                left: mi.rcMonitor.left,
+                top: mi.rcMonitor.top,
+                width,
+                height,
+            };
+            let cursor = query_cursor_state(client_rect);
+            return Some(TargetWindowSnapshot {
+                hwnd: FULLSCREEN_HWND,
+                client_rect,
+                is_focused: true,
+                cursor,
+            });
+        }
+
+        let Win32Target::Executable(ref target_exe_lower) = self.target else {
+            return None;
+        };
+
         // SAFETY: Win32 query with no pointer arguments.
         let fg: HWND = unsafe { GetForegroundWindow() };
-        let (target_hwnd, is_focused) =
-            if !fg.is_null() && hwnd_matches_exe(fg, &self.target_exe_lower) {
-                (fg, true)
-            } else {
-                struct SearchState<'a> {
-                    exe_lower: &'a str,
-                    found: HWND,
-                }
+        let (target_hwnd, is_focused) = if !fg.is_null() && hwnd_matches_exe(fg, target_exe_lower) {
+            (fg, true)
+        } else {
+            struct SearchState<'a> {
+                exe_lower: &'a str,
+                found: HWND,
+            }
 
-                unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: isize) -> i32 {
-                    // SAFETY: `lparam` points to the stack-allocated `SearchState` alive during `EnumWindows`.
-                    let state = unsafe { &mut *(lparam as *mut SearchState<'_>) };
-                    // SAFETY: Checking visibility of a valid enumerated HWND.
-                    if unsafe { IsWindowVisible(hwnd) } == 0 {
-                        return 1;
-                    }
-                    if hwnd_matches_exe(hwnd, state.exe_lower) {
-                        state.found = hwnd;
-                        return 0;
-                    }
-                    1
+            unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: isize) -> i32 {
+                // SAFETY: `lparam` points to the stack-allocated `SearchState` alive during `EnumWindows`.
+                let state = unsafe { &mut *(lparam as *mut SearchState<'_>) };
+                // SAFETY: Checking visibility of a valid enumerated HWND.
+                if unsafe { IsWindowVisible(hwnd) } == 0 {
+                    return 1;
                 }
+                if hwnd_matches_exe(hwnd, state.exe_lower) {
+                    state.found = hwnd;
+                    return 0;
+                }
+                1
+            }
 
-                let mut search = SearchState {
-                    exe_lower: &self.target_exe_lower,
-                    found: std::ptr::null_mut(),
-                };
-                // SAFETY: Callback receives valid pointer to `search` for the duration of this synchronous call.
-                unsafe {
-                    EnumWindows(Some(enum_proc), (&raw mut search) as isize);
-                }
-                if search.found.is_null() {
-                    return None;
-                }
-                (search.found, search.found == fg)
+            let mut search = SearchState {
+                exe_lower: target_exe_lower,
+                found: std::ptr::null_mut(),
             };
+            // SAFETY: Callback receives valid pointer to `search` for the duration of this synchronous call.
+            unsafe {
+                EnumWindows(Some(enum_proc), (&raw mut search) as isize);
+            }
+            if search.found.is_null() {
+                return None;
+            }
+            (search.found, search.found == fg)
+        };
 
         let mut rect = RECT {
             left: 0,
@@ -166,26 +247,29 @@ impl FocusProvider for Win32FocusProvider {
             height,
         };
 
-        let mut info = CURSORINFO {
-            cbSize: std::mem::size_of::<CURSORINFO>() as u32,
-            flags: 0,
-            hCursor: std::ptr::null_mut(),
-            ptScreenPos: POINT { x: 0, y: 0 },
-        };
-        // SAFETY: `cbSize` is initialized as required by `GetCursorInfo`.
-        let cursor = if unsafe { GetCursorInfo(&raw mut info) } != 0
-            && (info.flags & CURSOR_SHOWING) != 0
-        {
-            let cx = info.ptScreenPos.x - client_rect.left;
-            let cy = info.ptScreenPos.y - client_rect.top;
-            if cx >= 0 && cy >= 0 && cx < client_rect.width as i32 && cy < client_rect.height as i32
-            {
-                CursorState::Visible2D { x: cx, y: cy }
+        let cursor = {
+            let mut info = CURSORINFO {
+                cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+                flags: 0,
+                hCursor: std::ptr::null_mut(),
+                ptScreenPos: POINT { x: 0, y: 0 },
+            };
+            // SAFETY: `cbSize` is initialized as required by `GetCursorInfo`.
+            if unsafe { GetCursorInfo(&raw mut info) } != 0 && (info.flags & CURSOR_SHOWING) != 0 {
+                let cx = info.ptScreenPos.x - client_rect.left;
+                let cy = info.ptScreenPos.y - client_rect.top;
+                if cx >= 0
+                    && cy >= 0
+                    && cx < client_rect.width as i32
+                    && cy < client_rect.height as i32
+                {
+                    CursorState::Visible2D { x: cx, y: cy }
+                } else {
+                    CursorState::Locked3D
+                }
             } else {
                 CursorState::Locked3D
             }
-        } else {
-            CursorState::Locked3D
         };
 
         Some(TargetWindowSnapshot {
@@ -195,6 +279,28 @@ impl FocusProvider for Win32FocusProvider {
             cursor,
         })
     }
+}
+
+#[cfg(windows)]
+fn query_cursor_state(rect: ClientRect) -> CursorState {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CURSOR_SHOWING, CURSORINFO, GetCursorInfo};
+
+    let mut info = CURSORINFO {
+        cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+        flags: 0,
+        hCursor: std::ptr::null_mut(),
+        ptScreenPos: POINT { x: 0, y: 0 },
+    };
+    // SAFETY: `cbSize` is initialized as required by `GetCursorInfo`.
+    if unsafe { GetCursorInfo(&raw mut info) } != 0 && (info.flags & CURSOR_SHOWING) != 0 {
+        let cx = info.ptScreenPos.x - rect.left;
+        let cy = info.ptScreenPos.y - rect.top;
+        if cx >= 0 && cy >= 0 && cx < rect.width as i32 && cy < rect.height as i32 {
+            return CursorState::Visible2D { x: cx, y: cy };
+        }
+    }
+    CursorState::Locked3D
 }
 
 #[cfg(windows)]

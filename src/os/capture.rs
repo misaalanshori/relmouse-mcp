@@ -234,6 +234,7 @@ impl FrameCapture for WgcFrameCapture {
         use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
         use windows_capture::frame::Frame;
         use windows_capture::graphics_capture_api::InternalCaptureControl;
+        use windows_capture::monitor::Monitor;
         use windows_capture::settings::{
             ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
             MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
@@ -244,6 +245,7 @@ impl FrameCapture for WgcFrameCapture {
             window_left: i32,
             window_top: i32,
             client: ClientRect,
+            fullscreen: bool,
             out: Arc<Mutex<Option<RawRgbaFrame>>>,
         }
 
@@ -264,22 +266,32 @@ impl FrameCapture for WgcFrameCapture {
                 frame: &mut Frame,
                 capture_control: InternalCaptureControl,
             ) -> Result<(), Self::Error> {
-                let (sx, sy, ex, ey) = compute_client_crop(
-                    self.flags.window_left,
-                    self.flags.window_top,
-                    self.flags.client,
-                    frame.width(),
-                    frame.height(),
-                );
-                let crop_w = ex - sx;
-                let crop_h = ey - sy;
-                let cropped = frame.buffer_crop(sx, sy, ex, ey)?;
-                let mut scratch = Vec::new();
-                let data = cropped.as_nopadding_buffer(&mut scratch).to_vec();
+                let (width, height, data) = if self.flags.fullscreen {
+                    let w = frame.width();
+                    let h = frame.height();
+                    let full = frame.buffer()?;
+                    let mut scratch = Vec::new();
+                    let bytes = full.as_nopadding_buffer(&mut scratch).to_vec();
+                    (w, h, bytes)
+                } else {
+                    let (sx, sy, ex, ey) = compute_client_crop(
+                        self.flags.window_left,
+                        self.flags.window_top,
+                        self.flags.client,
+                        frame.width(),
+                        frame.height(),
+                    );
+                    let crop_w = ex - sx;
+                    let crop_h = ey - sy;
+                    let cropped = frame.buffer_crop(sx, sy, ex, ey)?;
+                    let mut scratch = Vec::new();
+                    let bytes = cropped.as_nopadding_buffer(&mut scratch).to_vec();
+                    (crop_w, crop_h, bytes)
+                };
                 if let Ok(mut slot) = self.flags.out.lock() {
                     *slot = Some(RawRgbaFrame {
-                        width: crop_w,
-                        height: crop_h,
+                        width,
+                        height,
                         rgba: data,
                     });
                 }
@@ -292,31 +304,55 @@ impl FrameCapture for WgcFrameCapture {
             }
         }
 
-        let hwnd_ptr = snapshot.hwnd as *mut std::ffi::c_void;
-        let window = Window::from_raw_hwnd(hwnd_ptr);
-        if !window.is_valid() {
-            return Err(CaptureError::WindowNotFound);
-        }
-
-        let (win_left, win_top) = window_frame_origin(snapshot.hwnd, snapshot.client_rect);
         let out = Arc::new(Mutex::new(None));
-        let settings = Settings::new(
-            window,
-            CursorCaptureSettings::WithCursor,
-            DrawBorderSettings::WithoutBorder,
-            SecondaryWindowSettings::Default,
-            MinimumUpdateIntervalSettings::Default,
-            DirtyRegionSettings::Default,
-            ColorFormat::Rgba8,
-            Flags {
-                window_left: win_left,
-                window_top: win_top,
-                client: snapshot.client_rect,
-                out: out.clone(),
-            },
-        );
+        if snapshot.is_fullscreen() {
+            let monitor = Monitor::primary().map_err(|_| CaptureError::WindowNotFound)?;
+            let settings = Settings::new(
+                monitor,
+                CursorCaptureSettings::WithCursor,
+                DrawBorderSettings::WithoutBorder,
+                SecondaryWindowSettings::Default,
+                MinimumUpdateIntervalSettings::Default,
+                DirtyRegionSettings::Default,
+                ColorFormat::Rgba8,
+                Flags {
+                    window_left: 0,
+                    window_top: 0,
+                    client: snapshot.client_rect,
+                    fullscreen: true,
+                    out: out.clone(),
+                },
+            );
+            SingleFrameHandler::start(settings)
+                .map_err(|e| CaptureError::Backend(e.to_string()))?;
+        } else {
+            let hwnd_ptr = snapshot.hwnd as *mut std::ffi::c_void;
+            let window = Window::from_raw_hwnd(hwnd_ptr);
+            if !window.is_valid() {
+                return Err(CaptureError::WindowNotFound);
+            }
 
-        SingleFrameHandler::start(settings).map_err(|e| CaptureError::Backend(e.to_string()))?;
+            let (win_left, win_top) = window_frame_origin(snapshot.hwnd, snapshot.client_rect);
+            let settings = Settings::new(
+                window,
+                CursorCaptureSettings::WithCursor,
+                DrawBorderSettings::WithoutBorder,
+                SecondaryWindowSettings::Default,
+                MinimumUpdateIntervalSettings::Default,
+                DirtyRegionSettings::Default,
+                ColorFormat::Rgba8,
+                Flags {
+                    window_left: win_left,
+                    window_top: win_top,
+                    client: snapshot.client_rect,
+                    fullscreen: false,
+                    out: out.clone(),
+                },
+            );
+
+            SingleFrameHandler::start(settings)
+                .map_err(|e| CaptureError::Backend(e.to_string()))?;
+        }
 
         let frame = out
             .lock()
