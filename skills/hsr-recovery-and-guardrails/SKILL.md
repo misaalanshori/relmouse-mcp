@@ -9,7 +9,7 @@ This skill overrides all gameplay skills whenever an error, unexpected UI state,
 
 ## 1. Hard-Stop Conditions (Halt Immediately & Ask User)
 Stop executing actions immediately, do not retry, and report exact state to the user if ANY of the following occur:
-1. `act` returns `abort_reason: "user_override"` or `abort_reason: "killswitch"` (the human took back control).
+1. `act` returns `abort_reason: "user_override"`, `abort_reason: "killswitch"`, or `isError: true` with `"user_override_active"` (the human took back control).
 2. `act` returns `isError: true` with `"target_window_not_focused"` (never attempt to Alt-Tab or click outside the game window).
 3. `observe` shows **real-money / account-sensitive screens**: Warp/Gacha banner, Store/Oneiric Shard purchase, Relic Salvage/Delete confirmation, Character Eidolon/Trace spend, or account logout/login screen.
 4. `observe` shows a **server disconnect / login expired / game update required / anti-cheat warning** popup.

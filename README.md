@@ -60,7 +60,8 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 | `--polling-hz` | `250` | Trajectory polling rate (50–1000 Hz) |
 | `--drag-ttl-ms` | `20000` | Cross-sequence held button watchdog timeout (ms) |
 | `--killswitch` | `Ctrl+Alt+Backspace` | Global emergency abort hotkey (e.g. `Ctrl+Alt+S`, `F9`) |
-| `--disable-user-override` | `false` | Disable `WH_MOUSE_LL` physical-mouse takeover abort |
+| `--disable-user-override` | `false` | Disable `WH_MOUSE_LL` physical-mouse takeover abort & cooldown |
+| `--user-override-cooldown-ms` | `2000` | Rolling cooldown (ms) blocking `act` after real mouse movement |
 | `--disable-epp-toggle` | `false` | Disable automatic EPP disabling/restoration |
 | `--soft-rule` | `false` | Relax Invariant 1 to allow `mouse_button` after `mouse_move` in one `act` call |
 | `--backend` | `win32` | `win32` or `dry-run` |
