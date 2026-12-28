@@ -393,6 +393,39 @@ async fn act_allows_move_then_click_when_soft_rule_enabled() {
 }
 
 #[tokio::test]
+async fn act_returns_user_override_active_during_physical_mouse_cooldown() {
+    let harness = build_harness(snapshot_2d(true));
+    harness
+        .server
+        .ctx()
+        .scheduler
+        .abort_signal()
+        .mark_user_activity(2_000);
+
+    let res = harness
+        .server
+        .handle_act(ActRequest {
+            actions: vec![Action::MouseMove {
+                id: None,
+                dx: 40,
+                dy: 0,
+                speed: SpeedProfile::Slow,
+                start_ms: Some(0),
+                after: None,
+                delay_ms: None,
+            }],
+        })
+        .await;
+    assert_eq!(res.is_error, Some(true));
+    let txt = extract_text(&res.content[0]);
+    assert!(
+        txt.contains("user_override_active"),
+        "expected user_override_active error, got: {txt}"
+    );
+    assert!(harness.log.snapshot().is_empty());
+}
+
+#[tokio::test]
 async fn http_bearer_auth_middleware_rejects_unauthorized_and_accepts_valid_token() {
     let harness = build_harness(snapshot_2d(true));
     let token = "secret-test-token-0123456789abcdef".to_string();

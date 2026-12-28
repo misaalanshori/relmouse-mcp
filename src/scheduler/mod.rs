@@ -45,6 +45,9 @@ pub enum SchedulerError {
     /// Target window is missing or not in the foreground (Invariant 8).
     #[error("target_window_not_focused")]
     TargetNotFocused,
+    /// Human moved the physical mouse recently; cooldown blocks new input.
+    #[error("user_override_active ({remaining_ms} ms remaining)")]
+    UserOverrideActive { remaining_ms: u64 },
     /// Underlying input backend rejected an event.
     #[error(transparent)]
     Backend(#[from] BackendError),
@@ -262,6 +265,11 @@ where
 
     if check_focus && !is_target_focused(focus) {
         return Err(SchedulerError::TargetNotFocused);
+    }
+
+    let remaining_ms = abort.user_override_cooldown_remaining_ms();
+    if remaining_ms > 0 {
+        return Err(SchedulerError::UserOverrideActive { remaining_ms });
     }
 
     if !abort.reset_for_new_sequence() {

@@ -81,10 +81,16 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
     // Spawn dedicated Win32 emergency killswitch & optional physical-mouse override guard.
     let _guard_thread = if cfg.backend == BackendMode::Win32 {
         let hotkey = parse_hotkey(&cfg.killswitch)?;
-        let guard = Win32GuardThread::spawn(hotkey, cfg.user_override_enabled, abort.clone())?;
+        let guard = Win32GuardThread::spawn(
+            hotkey,
+            cfg.user_override_enabled,
+            cfg.user_override_cooldown_ms,
+            abort.clone(),
+        )?;
         tracing::info!(
             killswitch = %cfg.killswitch,
             user_override = cfg.user_override_enabled,
+            user_override_cooldown_ms = cfg.user_override_cooldown_ms,
             "emergency killswitch guard active"
         );
         Some(guard)

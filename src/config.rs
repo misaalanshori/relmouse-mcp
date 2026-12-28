@@ -118,6 +118,10 @@ pub struct CliArgs {
     #[arg(long, default_value_t = false)]
     pub disable_user_override: bool,
 
+    /// Cooldown duration (ms) blocking `act` after physical mouse movement is detected.
+    #[arg(long, default_value_t = 2_000)]
+    pub user_override_cooldown_ms: u64,
+
     /// Disable automatic Windows Enhance Pointer Precision (EPP) toggling.
     #[arg(long, default_value_t = false)]
     pub disable_epp_toggle: bool,
@@ -154,6 +158,7 @@ pub struct RuntimeConfig {
     pub drag_ttl_ms: u64,
     pub killswitch: String,
     pub user_override_enabled: bool,
+    pub user_override_cooldown_ms: u64,
     pub epp_toggle_enabled: bool,
     pub soft_rule: bool,
     pub backend: BackendMode,
@@ -197,6 +202,7 @@ impl TryFrom<&CliArgs> for RuntimeConfig {
             killswitch: args.killswitch.clone(),
             user_override_enabled: !args.disable_user_override
                 && args.backend == BackendMode::Win32,
+            user_override_cooldown_ms: args.user_override_cooldown_ms,
             epp_toggle_enabled: !args.disable_epp_toggle && args.backend == BackendMode::Win32,
             soft_rule: args.soft_rule,
             backend: args.backend,
@@ -219,6 +225,7 @@ impl Default for RuntimeConfig {
             drag_ttl_ms: 20_000,
             killswitch: "Ctrl+Alt+Backspace".to_string(),
             user_override_enabled: true,
+            user_override_cooldown_ms: 2_000,
             epp_toggle_enabled: true,
             soft_rule: false,
             backend: BackendMode::Win32,

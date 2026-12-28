@@ -155,6 +155,19 @@ impl RelmouseMcpServer {
 
     /// Executes the `act` tool logic directly.
     pub async fn handle_act(&self, req: ActRequest) -> CallToolResult {
+        let cooldown_ms = self
+            .ctx
+            .scheduler
+            .abort_signal()
+            .user_override_cooldown_remaining_ms();
+        if cooldown_ms > 0 {
+            return err_result(
+                "user_override_active",
+                format!("physical mouse override active ({cooldown_ms} ms cooldown remaining)"),
+                "human took over mouse control; stop immediately and wait for explicit user resume",
+            );
+        }
+
         let Some(snapshot) = self.ctx.focus.snapshot() else {
             return err_result(
                 "target_window_not_focused",
@@ -209,23 +222,33 @@ impl RelmouseMcpServer {
         };
 
         let scheduler = self.ctx.scheduler.clone();
-        let report =
-            match tokio::task::spawn_blocking(move || scheduler.execute(timeline, true)).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(SchedulerError::TargetNotFocused)) => {
-                    return err_result(
-                        "target_window_not_focused",
-                        "target window lost foreground focus",
-                        "stop and ask the user to refocus the target window",
-                    );
-                }
-                Ok(Err(err)) => {
-                    return err_result("execution_error", err.to_string(), "check server logs");
-                }
-                Err(err) => {
-                    return err_result("scheduler_task_failed", err.to_string(), "retry act");
-                }
-            };
+        let report = match tokio::task::spawn_blocking(move || scheduler.execute(timeline, true))
+            .await
+        {
+            Ok(Ok(r)) => r,
+            Ok(Err(SchedulerError::TargetNotFocused)) => {
+                return err_result(
+                    "target_window_not_focused",
+                    "target window lost foreground focus",
+                    "stop and ask the user to refocus the target window",
+                );
+            }
+            Ok(Err(SchedulerError::UserOverrideActive { remaining_ms })) => {
+                return err_result(
+                    "user_override_active",
+                    format!(
+                        "physical mouse override active ({remaining_ms} ms cooldown remaining)"
+                    ),
+                    "human took over mouse control; stop immediately and wait for explicit user resume",
+                );
+            }
+            Ok(Err(err)) => {
+                return err_result("execution_error", err.to_string(), "check server logs");
+            }
+            Err(err) => {
+                return err_result("scheduler_task_failed", err.to_string(), "retry act");
+            }
+        };
 
         let resp = ActResponse {
             completed: report.completed,

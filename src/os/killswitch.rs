@@ -1,10 +1,18 @@
 //! Emergency global killswitch hotkey and physical-mouse override guard thread.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+/// Sliding window for accumulating physical mouse displacement (ms).
+const OVERRIDE_WINDOW_MS: u64 = 200;
+/// Cumulative physical mouse movement threshold inside the window (px).
+const OVERRIDE_THRESHOLD_PX: f64 = 40.0;
+/// Minimum movement step to refresh an already-active override cooldown (px).
+const OVERRIDE_REFRESH_STEP_PX: f64 = 3.0;
 
 /// Reason an active timeline execution was aborted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,18 +27,69 @@ pub enum AbortReason {
 }
 
 /// Shared lock-free abort coordinator polled on every scheduler tick.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct AbortSignal {
     abort_flag: Arc<AtomicBool>,
     sequence_active: Arc<AtomicBool>,
     reason: Arc<Mutex<Option<AbortReason>>>,
+    origin: Instant,
+    /// Deadline stored as `ms_since_origin + 1`; `0` means no active cooldown.
+    cooldown_until_ms: Arc<AtomicU64>,
+}
+
+impl Default for AbortSignal {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AbortSignal {
     /// Creates an unarmed abort signal.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            abort_flag: Arc::new(AtomicBool::new(false)),
+            sequence_active: Arc::new(AtomicBool::new(false)),
+            reason: Arc::new(Mutex::new(None)),
+            origin: Instant::now(),
+            cooldown_until_ms: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Returns monotonic elapsed milliseconds since this signal was created.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        self.origin.elapsed().as_millis() as u64
+    }
+
+    /// Marks physical user activity, setting or extending the override cooldown.
+    pub fn mark_user_activity(&self, cooldown_ms: u64) {
+        self.mark_user_activity_at(self.now_ms(), cooldown_ms);
+    }
+
+    /// Marks physical user activity at an explicit monotonic timestamp (ms).
+    pub fn mark_user_activity_at(&self, now_ms: u64, cooldown_ms: u64) {
+        if cooldown_ms == 0 {
+            return;
+        }
+        let target = now_ms.saturating_add(cooldown_ms).saturating_add(1);
+        self.cooldown_until_ms.fetch_max(target, Ordering::SeqCst);
+    }
+
+    /// Returns remaining milliseconds in the physical-mouse override cooldown (`0` if clear).
+    #[must_use]
+    pub fn user_override_cooldown_remaining_ms(&self) -> u64 {
+        self.user_override_cooldown_remaining_ms_at(self.now_ms())
+    }
+
+    /// Returns remaining override cooldown milliseconds at an explicit monotonic timestamp (ms).
+    #[must_use]
+    pub fn user_override_cooldown_remaining_ms_at(&self, now_ms: u64) -> u64 {
+        let raw = self.cooldown_until_ms.load(Ordering::Acquire);
+        if raw == 0 {
+            return 0;
+        }
+        raw.saturating_sub(1).saturating_sub(now_ms)
     }
 
     /// Triggers abort with `reason` (preserves the first reason if already aborted).
@@ -186,6 +245,66 @@ fn parse_vk(upper: &str) -> Option<u32> {
     }
 }
 
+/// Pure sliding-window tracker for continuous physical-mouse takeover detection.
+#[derive(Debug, Clone)]
+pub struct PhysicalOverrideTracker {
+    last_pos: Option<(i32, i32)>,
+    window_start_ms: u64,
+    accum_px: f64,
+    cooldown_ms: u64,
+}
+
+impl PhysicalOverrideTracker {
+    /// Creates a new tracker enforcing `cooldown_ms` after physical movement is detected.
+    #[must_use]
+    pub const fn new(cooldown_ms: u64) -> Self {
+        Self {
+            last_pos: None,
+            window_start_ms: 0,
+            accum_px: 0.0,
+            cooldown_ms,
+        }
+    }
+
+    /// Processes one un-injected physical mouse movement sample at monotonic time `now_ms`.
+    pub fn on_physical_move(&mut self, x: i32, y: i32, now_ms: u64, abort: &AbortSignal) {
+        let Some((px, py)) = self.last_pos else {
+            self.last_pos = Some((x, y));
+            self.window_start_ms = now_ms;
+            self.accum_px = 0.0;
+            return;
+        };
+
+        let step = (f64::from(x - px)).hypot(f64::from(y - py));
+        self.last_pos = Some((x, y));
+
+        if abort.user_override_cooldown_remaining_ms_at(now_ms) > 0 {
+            if step >= OVERRIDE_REFRESH_STEP_PX {
+                abort.mark_user_activity_at(now_ms, self.cooldown_ms);
+                if abort.is_sequence_active() {
+                    abort.trigger(AbortReason::UserOverride);
+                }
+            }
+            return;
+        }
+
+        if now_ms.saturating_sub(self.window_start_ms) > OVERRIDE_WINDOW_MS {
+            self.window_start_ms = now_ms;
+            self.accum_px = step;
+        } else {
+            self.accum_px += step;
+        }
+
+        if self.accum_px > OVERRIDE_THRESHOLD_PX {
+            self.accum_px = 0.0;
+            abort.mark_user_activity_at(now_ms, self.cooldown_ms);
+            if abort.is_sequence_active() {
+                abort.trigger(AbortReason::UserOverride);
+            }
+        }
+    }
+}
+
 /// Dedicated Win32 message-pump thread owning `RegisterHotKey` and optional `WH_MOUSE_LL`.
 #[cfg(windows)]
 pub struct Win32GuardThread {
@@ -196,9 +315,8 @@ pub struct Win32GuardThread {
 #[cfg(windows)]
 mod win32_guard_impl {
     use std::sync::{Mutex, OnceLock};
-    use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
@@ -209,17 +327,13 @@ mod win32_guard_impl {
         WM_HOTKEY, WM_MOUSEMOVE, WM_QUIT,
     };
 
-    use super::{AbortReason, AbortSignal, HotkeySpec, Win32GuardThread};
+    use super::{AbortReason, AbortSignal, HotkeySpec, PhysicalOverrideTracker, Win32GuardThread};
 
     const HOTKEY_ID: i32 = 0x524D_4350;
-    const OVERRIDE_WINDOW: Duration = Duration::from_millis(200);
-    const OVERRIDE_THRESHOLD_PX: f64 = 40.0;
 
     struct HookState {
         abort: AbortSignal,
-        last_pos: Option<POINT>,
-        window_start: Instant,
-        accum_px: f64,
+        tracker: PhysicalOverrideTracker,
     }
 
     static HOOK_STATE: OnceLock<Mutex<Option<HookState>>> = OnceLock::new();
@@ -234,28 +348,10 @@ mod win32_guard_impl {
                 && let Ok(mut guard) = cell.try_lock()
                 && let Some(state) = guard.as_mut()
             {
-                if state.abort.is_sequence_active() {
-                    let now = Instant::now();
-                    if now.duration_since(state.window_start) > OVERRIDE_WINDOW {
-                        state.window_start = now;
-                        state.accum_px = 0.0;
-                        state.last_pos = Some(info.pt);
-                    } else if let Some(prev) = state.last_pos {
-                        let dx = f64::from(info.pt.x - prev.x);
-                        let dy = f64::from(info.pt.y - prev.y);
-                        state.accum_px += dx.hypot(dy);
-                        state.last_pos = Some(info.pt);
-                        if state.accum_px > OVERRIDE_THRESHOLD_PX {
-                            state.abort.trigger(AbortReason::UserOverride);
-                            state.accum_px = 0.0;
-                        }
-                    } else {
-                        state.last_pos = Some(info.pt);
-                    }
-                } else {
-                    state.accum_px = 0.0;
-                    state.last_pos = Some(info.pt);
-                }
+                let now_ms = state.abort.now_ms();
+                state
+                    .tracker
+                    .on_physical_move(info.pt.x, info.pt.y, now_ms, &state.abort);
             }
         }
         // SAFETY: Forwarding unchanged parameters to the next hook in chain.
@@ -270,6 +366,7 @@ mod win32_guard_impl {
         pub fn spawn(
             hotkey: HotkeySpec,
             enable_user_override: bool,
+            user_override_cooldown_ms: u64,
             abort: AbortSignal,
         ) -> std::io::Result<Self> {
             let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<std::io::Result<u32>>(1);
@@ -300,9 +397,7 @@ mod win32_guard_impl {
                         if let Ok(mut guard) = cell.lock() {
                             *guard = Some(HookState {
                                 abort: abort.clone(),
-                                last_pos: None,
-                                window_start: Instant::now(),
-                                accum_px: 0.0,
+                                tracker: PhysicalOverrideTracker::new(user_override_cooldown_ms),
                             });
                         }
                         // SAFETY: Installing a global low-level mouse hook serviced by this message loop.
@@ -329,6 +424,7 @@ mod win32_guard_impl {
                         if msg.message == WM_HOTKEY && msg.wParam == HOTKEY_ID as usize {
                             tracing::warn!("emergency killswitch hotkey triggered");
                             abort.trigger(AbortReason::Killswitch);
+                            abort.mark_user_activity(user_override_cooldown_ms);
                         }
                         // SAFETY: Forwarding thread message through standard dispatch.
                         unsafe {
@@ -385,7 +481,7 @@ mod win32_guard_impl {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_hotkey;
+    use super::{AbortReason, AbortSignal, PhysicalOverrideTracker, parse_hotkey};
 
     #[test]
     fn parses_standard_killswitch_hotkeys() {
@@ -408,5 +504,39 @@ mod tests {
         assert!(parse_hotkey("Ctrl+Alt").is_err());
         assert!(parse_hotkey("Ctrl+A+B").is_err());
         assert!(parse_hotkey("Ctrl+F25").is_err());
+    }
+
+    #[test]
+    fn idle_physical_move_activates_and_extends_cooldown() {
+        let abort = AbortSignal::new();
+        let mut tracker = PhysicalOverrideTracker::new(2_000);
+
+        // Seed initial position + tiny vibration (< 40 px) -> no cooldown.
+        tracker.on_physical_move(100, 100, 0, &abort);
+        tracker.on_physical_move(115, 100, 50, &abort);
+        assert_eq!(abort.user_override_cooldown_remaining_ms_at(50), 0);
+
+        // Significant movement (> 40 px inside 200 ms) -> activates 2000 ms cooldown.
+        tracker.on_physical_move(150, 100, 120, &abort);
+        assert_eq!(abort.user_override_cooldown_remaining_ms_at(120), 2_000);
+        assert!(!abort.is_aborted(), "idle move must not set abort flag");
+
+        // Small continued movement (>= 3 px) during active cooldown extends deadline.
+        tracker.on_physical_move(155, 100, 1_000, &abort);
+        assert_eq!(abort.user_override_cooldown_remaining_ms_at(1_000), 2_000);
+        assert_eq!(abort.user_override_cooldown_remaining_ms_at(3_000), 0);
+    }
+
+    #[test]
+    fn active_sequence_move_triggers_abort_and_cooldown() {
+        let abort = AbortSignal::new();
+        abort.set_sequence_active(true);
+        let mut tracker = PhysicalOverrideTracker::new(2_000);
+
+        tracker.on_physical_move(0, 0, 0, &abort);
+        tracker.on_physical_move(50, 0, 40, &abort);
+        assert!(abort.is_aborted());
+        assert_eq!(abort.reason(), Some(AbortReason::UserOverride));
+        assert_eq!(abort.user_override_cooldown_remaining_ms_at(40), 2_000);
     }
 }

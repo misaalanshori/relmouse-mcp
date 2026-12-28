@@ -249,3 +249,44 @@ fn mid_sequence_abort_emits_release_all_and_clears_held_buttons() {
     );
     assert_eq!(events[1].event, RecordedEvent::ReleaseAll);
 }
+
+#[test]
+fn rejects_execution_during_user_override_cooldown() {
+    let backend = DryRunRecorderBackend::new();
+    let log = backend.log();
+    let focus = Arc::new(FakeFocusProvider::new(Some(focused_snapshot(true))));
+    let clock = FakeClock::new(0);
+    let drag_state = DragState::new(20_000, clock);
+    let abort = AbortSignal::new();
+    abort.mark_user_activity(2_000);
+
+    let worker = SchedulerWorker::spawn(
+        backend,
+        InstantTimer::new(),
+        focus,
+        drag_state,
+        abort,
+        false,
+    )
+    .expect("spawn scheduler");
+
+    let timeline = CompiledTimeline {
+        events: vec![ScheduledEvent {
+            time_us: 0,
+            kind: EventKind::MoveRel { dx: 15, dy: 0 },
+        }],
+        total_duration_ms: 0,
+        final_held_buttons: vec![],
+        net_mouse_image_px: (15, 0),
+    };
+
+    let err = worker
+        .handle()
+        .execute(timeline, true)
+        .expect_err("must reject during active user override cooldown");
+    assert!(matches!(
+        err,
+        SchedulerError::UserOverrideActive { remaining_ms } if remaining_ms > 0
+    ));
+    assert!(log.snapshot().is_empty());
+}
