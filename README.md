@@ -64,6 +64,9 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 | `--user-override-cooldown-ms` | `2000` | Rolling cooldown (ms) blocking `act` after real mouse movement |
 | `--disable-epp-toggle` | `false` | Disable automatic EPP disabling/restoration |
 | `--soft-rule` | `false` | Relax Invariant 1 to allow `mouse_button` after `mouse_move` in one `act` call |
+| `--planner` | `windmouse` | Trajectory planner engine: `windmouse` or `neural` (CT-CVAE via `relmouse-infer`) |
+| `--model` | none | Path to trained `.rmm` model file (required when `--planner neural`) |
+| `--neural-temp` | `0.85` | Latent sampling temperature for `--planner neural` (must be finite and `> 0`) |
 | `--backend` | `win32` | `win32` or `dry-run` |
 
 ## Calibration & Offline Curve Plotting
