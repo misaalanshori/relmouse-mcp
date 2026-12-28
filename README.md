@@ -6,7 +6,7 @@ Standalone Rust MCP server and agent skill suite for driving **Honkai: Star Rail
 
 - **Two MCP tools only:** `observe` (client-area WGC capture + cursor/focus/drag metadata) and `act` (validated concurrent timeline execution).
 - **Image-space delta contract:** All `(dx, dy)` values passed to `act` are in `observe` image pixels (default `960x540`) and automatically scaled by `(native_client_width / image_width, native_client_height / image_height)`.
-- **Modified WindMouse planner (`src/planner/`):** Fitts's Law duration scaling, probabilistic 2-phase overshoot (`fast` / `medium`), cubic Bézier wrist-arc spine + damped WindMouse wander, arc-length parameterization with asymmetric minimum-jerk clock, fixed-rate polling sampler with exact integer remainder accumulation (zero idle `(0, 0)` ticks).
+- **Modified WindMouse & neural planners (`src/planner/`):** Procedural Fitts's Law + cubic Bézier wrist-arc + WindMouse wander engine (default), plus optional CT-CVAE neural trajectory playback (`--planner neural`) powered by [`relmouse-infer`](https://github.com/misaalanshori/relmouse-trainer) and models trained with [`relmouse-trainer`](https://github.com/misaalanshori/relmouse-trainer). Both emit fixed-rate polling ticks with exact integer remainder accumulation (zero idle `(0, 0)` ticks).
 - **Hard validator & compiler (`src/timeline/`):** Enforces all 8 safety invariants before emitting any event (no mouse buttons at/after or chained after a move, button state-machine integrity, non-overlapping moves & same-key holds, 20 s cross-sequence drag TTL watchdog, key whitelist, DAG cycle/bounds checks, micro-humanization spacing, and foreground focus guard).
 - **Windows OS layer (`src/os/`):** Automatic in-memory EPP toggle with atomic crash-recovery backup (`%LOCALAPPDATA%\relmouse-mcp\epp_backup.json`), target executable focus & cursor detection, dedicated Win32 killswitch thread (`Ctrl+Alt+Backspace` + `WH_MOUSE_LL` physical-mouse takeover guard), and WGC client-only capture with optional high-contrast 2D cursor ring overlay.
 - **High-resolution scheduler (`src/scheduler/`):** Dedicated elevated-priority OS thread using `CreateWaitableTimerExW` (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`) + `QueryPerformanceCounter` spin-yield hybrid timing.
@@ -14,7 +14,7 @@ Standalone Rust MCP server and agent skill suite for driving **Honkai: Star Rail
 
 ## Build
 
-Requires Rust (edition 2024, tested on `rustc 1.101.0`) on Windows:
+Requires Rust (edition 2024, tested on `rustc 1.101.0`) on Windows, with the companion [`relmouse-trainer`](https://github.com/misaalanshori/relmouse-trainer) repo cloned alongside it at `../relmouse-trainer` (for the `relmouse-infer` path dependency in `Cargo.toml`):
 
 ```powershell
 cargo build --release
@@ -64,7 +64,7 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 | `--user-override-cooldown-ms` | `2000` | Rolling cooldown (ms) blocking `act` after real mouse movement |
 | `--disable-epp-toggle` | `false` | Disable automatic EPP disabling/restoration |
 | `--soft-rule` | `false` | Relax Invariant 1 to allow `mouse_button` after `mouse_move` in one `act` call |
-| `--planner` | `windmouse` | Trajectory planner engine: `windmouse` or `neural` (CT-CVAE via `relmouse-infer`) |
+| `--planner` | `windmouse` | Trajectory planner engine: `windmouse` or `neural` (CT-CVAE via [`relmouse-infer`](https://github.com/misaalanshori/relmouse-trainer)) |
 | `--model` | none | Path to trained `.rmm` model file (required when `--planner neural`) |
 | `--neural-temp` | `0.85` | Latent sampling temperature for `--planner neural` (must be finite and `> 0`) |
 | `--backend` | `win32` | `win32` or `dry-run` |
