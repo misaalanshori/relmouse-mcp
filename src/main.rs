@@ -11,7 +11,7 @@ use rand_chacha::rand_core::SeedableRng;
 use relmouse_mcp::backend::dry_run::DryRunRecorderBackend;
 use relmouse_mcp::backend::win32_sendinput::Win32SendInputBackend;
 use relmouse_mcp::calibrate::run_calibration;
-use relmouse_mcp::config::{BackendMode, CliArgs, RuntimeConfig, TransportMode};
+use relmouse_mcp::config::{BackendMode, CliArgs, PlannerMode, RuntimeConfig, TransportMode};
 use relmouse_mcp::mcp::generate_bearer_token;
 use relmouse_mcp::mcp::handlers::McpAppContext;
 use relmouse_mcp::mcp::{serve_http, serve_stdio};
@@ -19,7 +19,7 @@ use relmouse_mcp::os::capture::{FakeFrameCapture, FrameCapture, WgcFrameCapture}
 use relmouse_mcp::os::epp::{EppGuard, Win32EppSys, default_backup_path};
 use relmouse_mcp::os::focus::{FocusProvider, Win32FocusProvider};
 use relmouse_mcp::os::killswitch::{AbortReason, AbortSignal, Win32GuardThread, parse_hotkey};
-use relmouse_mcp::planner::{SpeedProfile, plan_mouse_move};
+use relmouse_mcp::planner::{ActivePlanner, SpeedProfile};
 use relmouse_mcp::scheduler::SchedulerWorker;
 use relmouse_mcp::scheduler::timer_win32::{InstantTimer, Win32HighResTimer};
 use relmouse_mcp::timeline::state::{DragState, MonotonicClock};
@@ -39,21 +39,55 @@ async fn main() -> anyhow::Result<()> {
     let args = CliArgs::parse();
 
     if let Some(path) = args.dry_run_sample.as_deref() {
-        write_dry_run_samples(path, args.polling_hz)?;
-        tracing::info!(path = %path.display(), "wrote 20 synthetic trajectory samples");
+        let planner = load_active_planner(args.planner, args.model.as_deref(), args.neural_temp)?;
+        write_dry_run_samples(path, args.polling_hz, &planner)?;
+        tracing::info!(path = %path.display(), planner = ?args.planner, "wrote 20 synthetic trajectory samples");
         return Ok(());
     }
 
     let cfg = RuntimeConfig::try_from(&args).map_err(anyhow::Error::msg)?;
+    let planner =
+        load_active_planner(cfg.planner_mode, cfg.model_path.as_deref(), cfg.neural_temp)?;
 
     if args.calibrate {
         return run_calibration(&cfg);
     }
 
-    run_server(cfg).await
+    run_server(cfg, planner).await
 }
 
-async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
+fn load_active_planner(
+    mode: PlannerMode,
+    model_path: Option<&Path>,
+    neural_temp: f32,
+) -> anyhow::Result<ActivePlanner> {
+    if !neural_temp.is_finite() || neural_temp <= 0.0 {
+        anyhow::bail!("--neural-temp must be finite and strictly positive");
+    }
+    match mode {
+        PlannerMode::WindMouse => Ok(ActivePlanner::WindMouse),
+        PlannerMode::Neural => {
+            let path = model_path
+                .ok_or_else(|| anyhow::anyhow!("--planner neural requires --model <PATH>"))?;
+            let neural = relmouse_infer::NeuralPlanner::from_file(path).map_err(|e| {
+                anyhow::anyhow!("failed to load neural model {}: {e}", path.display())
+            })?;
+            tracing::info!(
+                path = %path.display(),
+                strokes = neural.metadata().dataset_strokes,
+                active_latent_dims = neural.metadata().active_latent_dims,
+                temperature = neural_temp,
+                "loaded neural CT-CVAE trajectory model"
+            );
+            Ok(ActivePlanner::Neural {
+                planner: Arc::new(neural),
+                temperature: neural_temp,
+            })
+        }
+    }
+}
+
+async fn run_server(cfg: RuntimeConfig, planner: ActivePlanner) -> anyhow::Result<()> {
     let abort = AbortSignal::new();
 
     // Ensure panic unwinds trigger emergency abort before stack drops run.
@@ -141,6 +175,7 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
         jpeg_quality: cfg.jpeg_quality,
         polling_hz: cfg.polling_hz,
         soft_rule: cfg.soft_rule,
+        planner,
     });
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -183,7 +218,11 @@ async fn run_server(cfg: RuntimeConfig) -> anyhow::Result<()> {
     result
 }
 
-fn write_dry_run_samples(path: &Path, polling_hz: u32) -> anyhow::Result<()> {
+fn write_dry_run_samples(
+    path: &Path,
+    polling_hz: u32,
+    planner: &ActivePlanner,
+) -> anyhow::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -218,7 +257,7 @@ fn write_dry_run_samples(path: &Path, polling_hz: u32) -> anyhow::Result<()> {
     ];
 
     for (sample_id, (profile, label, dx, dy)) in specs.into_iter().enumerate() {
-        let ticks = plan_mouse_move(dx, dy, profile, polling_hz, &mut rng);
+        let ticks = planner.plan_move(dx, dy, profile, false, polling_hz, &mut rng);
         let mut cum_x: i64 = 0;
         let mut cum_y: i64 = 0;
         for tick in ticks {

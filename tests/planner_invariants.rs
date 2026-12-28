@@ -303,3 +303,51 @@ fn overshoot_rates_match_profile_expectations() {
         "expected occasional large overshoots (>10%) on fast profile, got {fast_large_over}"
     );
 }
+
+#[test]
+fn neural_planner_adapter_preserves_exact_displacement_and_clock() {
+    use std::sync::Arc;
+
+    use relmouse_infer::NeuralPlanner;
+    use relmouse_infer::format::{NormStats, RmmModel};
+    use relmouse_mcp::planner::ActivePlanner;
+
+    let bytes = RmmModel::baseline_zero_residual(NormStats::default())
+        .encode_bytes()
+        .expect("encode baseline .rmm");
+    let neural = NeuralPlanner::from_bytes(&bytes).expect("load baseline .rmm");
+    let active = ActivePlanner::Neural {
+        planner: Arc::new(neural),
+        temperature: 0.85,
+    };
+
+    let mut rng = ChaCha8Rng::seed_from_u64(0x9E01_2026);
+    let profiles = [SpeedProfile::Slow, SpeedProfile::Medium, SpeedProfile::Fast];
+    for i in 0..100 {
+        let dx = rng.random_range(-900..=900);
+        let dy = rng.random_range(-600..=600);
+        let is_drag = i % 3 == 0;
+        let ticks = active.plan_move(
+            dx,
+            dy,
+            profiles[i % profiles.len()],
+            is_drag,
+            DEFAULT_POLLING_HZ,
+            &mut rng,
+        );
+        if dx == 0 && dy == 0 {
+            assert!(ticks.is_empty());
+            continue;
+        }
+        assert_eq!(sum_displacement(&ticks), (dx, dy), "case {i}");
+        for (j, t) in ticks.iter().enumerate() {
+            assert!(t.dx != 0 || t.dy != 0, "idle tick in case {i} tick {j}");
+            if j > 0 {
+                assert!(
+                    t.time_ms - ticks[j - 1].time_ms >= 1.0 - 1e-6,
+                    "clock gap too small in case {i} tick {j}"
+                );
+            }
+        }
+    }
+}

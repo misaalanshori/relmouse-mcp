@@ -64,6 +64,7 @@ fn build_harness_with_soft_rule(initial: TargetWindowSnapshot, soft_rule: bool) 
         jpeg_quality: 88,
         polling_hz: 250,
         soft_rule,
+        planner: relmouse_mcp::planner::ActivePlanner::WindMouse,
     });
 
     Harness {

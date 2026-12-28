@@ -47,6 +47,17 @@ pub enum BackendMode {
     DryRun,
 }
 
+/// Trajectory planner engine selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlannerMode {
+    /// Procedural modified WindMouse planner (default).
+    #[default]
+    WindMouse,
+    /// Neural CT-CVAE trajectory planner loaded from an `.rmm` model file.
+    Neural,
+}
+
 /// Encoded image format returned by `observe`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -134,6 +145,18 @@ pub struct CliArgs {
     #[arg(long, value_enum, default_value_t = BackendMode::Win32)]
     pub backend: BackendMode,
 
+    /// Trajectory planner engine (`windmouse` or `neural`).
+    #[arg(long, value_enum, default_value_t = PlannerMode::WindMouse)]
+    pub planner: PlannerMode,
+
+    /// Path to trained `.rmm` neural model (required when `--planner neural`).
+    #[arg(long)]
+    pub model: Option<PathBuf>,
+
+    /// Latent sampling temperature for `--planner neural`.
+    #[arg(long, default_value_t = 0.85)]
+    pub neural_temp: f32,
+
     /// Run live calibration diagnostics against the target window and exit.
     #[arg(long, default_value_t = false)]
     pub calibrate: bool,
@@ -162,6 +185,9 @@ pub struct RuntimeConfig {
     pub epp_toggle_enabled: bool,
     pub soft_rule: bool,
     pub backend: BackendMode,
+    pub planner_mode: PlannerMode,
+    pub model_path: Option<PathBuf>,
+    pub neural_temp: f32,
 }
 
 impl TryFrom<&CliArgs> for RuntimeConfig {
@@ -188,6 +214,13 @@ impl TryFrom<&CliArgs> for RuntimeConfig {
             }
         };
 
+        if !args.neural_temp.is_finite() || args.neural_temp <= 0.0 {
+            return Err("--neural-temp must be finite and strictly positive".to_string());
+        }
+        if args.planner == PlannerMode::Neural && args.model.is_none() {
+            return Err("--planner neural requires --model <PATH>".to_string());
+        }
+
         Ok(Self {
             transport: args.transport,
             bind: args.bind,
@@ -206,6 +239,9 @@ impl TryFrom<&CliArgs> for RuntimeConfig {
             epp_toggle_enabled: !args.disable_epp_toggle && args.backend == BackendMode::Win32,
             soft_rule: args.soft_rule,
             backend: args.backend,
+            planner_mode: args.planner,
+            model_path: args.model.clone(),
+            neural_temp: args.neural_temp,
         })
     }
 }
@@ -229,6 +265,9 @@ impl Default for RuntimeConfig {
             epp_toggle_enabled: true,
             soft_rule: false,
             backend: BackendMode::Win32,
+            planner_mode: PlannerMode::WindMouse,
+            model_path: None,
+            neural_temp: 0.85,
         }
     }
 }
@@ -276,5 +315,38 @@ mod tests {
         let sample_args =
             CliArgs::try_parse_from(["relmouse-mcp", "--dry-run-sample", "out.csv"]).unwrap();
         assert!(sample_args.dry_run_sample.is_some());
+    }
+
+    #[test]
+    fn planner_neural_requires_model_and_positive_temp() {
+        let missing =
+            CliArgs::try_parse_from(["relmouse-mcp", "--fullscreen", "--planner", "neural"])
+                .unwrap();
+        let err = RuntimeConfig::try_from(&missing).expect_err("neural without --model must fail");
+        assert!(err.contains("--model"));
+
+        let ok = CliArgs::try_parse_from([
+            "relmouse-mcp",
+            "--fullscreen",
+            "--planner",
+            "neural",
+            "--model",
+            "hand.rmm",
+            "--neural-temp",
+            "0.75",
+        ])
+        .unwrap();
+        let cfg = RuntimeConfig::try_from(&ok).unwrap();
+        assert_eq!(cfg.planner_mode, super::PlannerMode::Neural);
+        assert_eq!(
+            cfg.model_path.as_deref(),
+            Some(std::path::Path::new("hand.rmm"))
+        );
+        assert!((cfg.neural_temp - 0.75).abs() < 1e-6);
+
+        let bad_temp =
+            CliArgs::try_parse_from(["relmouse-mcp", "--fullscreen", "--neural-temp", "0.0"])
+                .unwrap();
+        assert!(RuntimeConfig::try_from(&bad_temp).is_err());
     }
 }

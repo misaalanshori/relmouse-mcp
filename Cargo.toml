@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 description = "Relative-only natural mouse and keyboard MCP server for Honkai: Star Rail"
 
 [dependencies]
+relmouse-infer = { path = "../relmouse-trainer/crates/relmouse-infer" }
 rmcp = { version = "3.17", features = [
     "server",
     "macros",

@@ -18,6 +18,7 @@ fn ctx(held: &[MouseButton]) -> CompileContext {
         polling_hz: 250,
         initial_held_buttons: held.to_vec(),
         soft_rule: false,
+        planner: relmouse_mcp::planner::ActivePlanner::WindMouse,
     }
 }
 

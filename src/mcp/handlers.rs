@@ -12,6 +12,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use crate::config::ImageFormatChoice;
 use crate::os::capture::{FrameCapture, process_frame};
 use crate::os::focus::{CursorState, FocusProvider};
+use crate::planner::ActivePlanner;
 use crate::scheduler::{SchedulerError, SchedulerHandle};
 use crate::timeline::{CompileContext, compile_timeline};
 
@@ -32,6 +33,7 @@ pub struct McpAppContext {
     pub jpeg_quality: u8,
     pub polling_hz: u32,
     pub soft_rule: bool,
+    pub planner: ActivePlanner,
 }
 
 /// MCP server exposing strictly `observe` and `act`.
@@ -205,6 +207,7 @@ impl RelmouseMcpServer {
             polling_hz: self.ctx.polling_hz,
             initial_held_buttons: state.held_buttons,
             soft_rule: self.ctx.soft_rule,
+            planner: self.ctx.planner.clone(),
         };
 
         let timeline = {

@@ -1,9 +1,11 @@
 //! Compiles validated `act` timelines into microsecond-scheduled event streams.
 
+use std::collections::BTreeSet;
+
 use rand::{Rng, RngExt};
 
 use crate::backend::MouseButton;
-use crate::planner::plan_mouse_move;
+use crate::planner::ActivePlanner;
 
 use super::validator::{ActionInterval, validate_resolved_intervals, validate_structure_and_dag};
 use super::{Action, ButtonMode, CompiledTimeline, EventKind, ScheduledEvent, ValidationError};
@@ -18,6 +20,7 @@ pub struct CompileContext {
     pub polling_hz: u32,
     pub initial_held_buttons: Vec<MouseButton>,
     pub soft_rule: bool,
+    pub planner: ActivePlanner,
 }
 
 impl Default for CompileContext {
@@ -30,6 +33,7 @@ impl Default for CompileContext {
             polling_hz: 250,
             initial_held_buttons: Vec::new(),
             soft_rule: false,
+            planner: ActivePlanner::WindMouse,
         }
     }
 }
@@ -67,6 +71,8 @@ pub fn compile_timeline(
     ];
     let mut net_dx_img = 0_i32;
     let mut net_dy_img = 0_i32;
+    let mut held_buttons: BTreeSet<MouseButton> =
+        ctx.initial_held_buttons.iter().copied().collect();
 
     for &idx in &dag.topo_order {
         let action = &actions[idx];
@@ -98,8 +104,16 @@ pub fn compile_timeline(
 
                 let scaled_dx = (f64::from(*dx) * scale_x).round() as i32;
                 let scaled_dy = (f64::from(*dy) * scale_y).round() as i32;
+                let is_drag = !held_buttons.is_empty();
 
-                let ticks = plan_mouse_move(scaled_dx, scaled_dy, *speed, ctx.polling_hz, rng);
+                let ticks = ctx.planner.plan_move(
+                    scaled_dx,
+                    scaled_dy,
+                    *speed,
+                    is_drag,
+                    ctx.polling_hz,
+                    rng,
+                );
                 let mut last_us = start_us;
                 for tick in ticks {
                     let offset_us = (tick.time_ms * 1_000.0).round().max(0.0) as u64;
@@ -117,6 +131,7 @@ pub fn compile_timeline(
             }
             Action::MouseButton { button, mode, .. } => match mode {
                 ButtonMode::Down => {
+                    held_buttons.insert(*button);
                     events.push(ScheduledEvent {
                         time_us: start_us,
                         kind: EventKind::MouseButton {
@@ -127,6 +142,7 @@ pub fn compile_timeline(
                     start_us
                 }
                 ButtonMode::Up => {
+                    held_buttons.remove(button);
                     events.push(ScheduledEvent {
                         time_us: start_us,
                         kind: EventKind::MouseButton {
