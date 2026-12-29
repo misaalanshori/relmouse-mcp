@@ -13,7 +13,7 @@ use relmouse_mcp::mcp::handlers::{McpAppContext, RelmouseMcpServer};
 use relmouse_mcp::mcp::schema::{
     ActRequest, ActResponse, CursorMode, ObserveMetadata, ObserveRequest,
 };
-use relmouse_mcp::mcp::{build_http_router, list_server_tools};
+use relmouse_mcp::mcp::{build_http_router, build_http_router_with_hosts, list_server_tools};
 use relmouse_mcp::os::capture::FakeFrameCapture;
 use relmouse_mcp::os::focus::{ClientRect, CursorState, FakeFocusProvider, TargetWindowSnapshot};
 use relmouse_mcp::os::killswitch::AbortSignal;
@@ -473,4 +473,76 @@ async fn http_bearer_auth_middleware_rejects_unauthorized_and_accepts_valid_toke
     );
 
     server_task.abort();
+}
+
+#[tokio::test]
+async fn http_host_header_allowlist_permits_explicit_bind_and_tailscale_hosts() {
+    async fn send_with_host(addr: std::net::SocketAddr, host: &str, token: &str) -> u16 {
+        let mut stream = TcpStream::connect(addr).await.expect("connect");
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
+        let req = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).await.expect("write");
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).await.expect("read");
+        String::from_utf8_lossy(&resp)
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .expect("HTTP status code")
+    }
+
+    let harness = build_harness(snapshot_2d(true));
+    let token = "secret-host-test-token-0123456789".to_string();
+
+    // Default router rejects non-loopback Host headers with 403.
+    let default_app = build_http_router(harness.server.ctx().clone(), token.clone());
+    let l1 = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let a1 = l1.local_addr().expect("addr");
+    let t1 = tokio::spawn(async move {
+        let _ = axum::serve(l1, default_app).await;
+    });
+    assert_eq!(send_with_host(a1, "100.64.0.10:8765", &token).await, 403);
+    t1.abort();
+
+    // Non-loopback bind IP + explicit --allow-host are permitted alongside loopback,
+    // while unlisted hosts remain rejected with 403.
+    let bind: std::net::SocketAddr = "100.64.0.10:8765".parse().expect("bind addr");
+    let custom_app = build_http_router_with_hosts(
+        harness.server.ctx().clone(),
+        token.clone(),
+        Some(bind),
+        &["windows.example.ts.net".to_string()],
+    );
+    let l2 = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let a2 = l2.local_addr().expect("addr");
+    let t2 = tokio::spawn(async move {
+        let _ = axum::serve(l2, custom_app).await;
+    });
+    assert!((200..300).contains(&send_with_host(a2, "100.64.0.10:8765", &token).await));
+    assert!((200..300).contains(&send_with_host(a2, "windows.example.ts.net:8765", &token).await));
+    assert!((200..300).contains(&send_with_host(a2, "127.0.0.1:8765", &token).await));
+    assert_eq!(send_with_host(a2, "evil.example:8765", &token).await, 403);
+    t2.abort();
+
+    // Wildcard "*" disables Host validation while bearer auth remains enforced.
+    let any_app = build_http_router_with_hosts(
+        harness.server.ctx().clone(),
+        token.clone(),
+        None,
+        &["*".to_string()],
+    );
+    let l3 = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let a3 = l3.local_addr().expect("addr");
+    let t3 = tokio::spawn(async move {
+        let _ = axum::serve(l3, any_app).await;
+    });
+    assert!((200..300).contains(&send_with_host(a3, "any.example:8765", &token).await));
+    assert_eq!(
+        send_with_host(a3, "any.example:8765", "wrong-token").await,
+        401
+    );
+    t3.abort();
 }

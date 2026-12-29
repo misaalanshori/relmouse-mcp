@@ -203,12 +203,13 @@ async fn run_server(cfg: RuntimeConfig, planner: ActivePlanner) -> anyhow::Resul
             tracing::info!(
                 endpoint = %format!("http://{}/mcp", cfg.bind),
                 bearer_token = %token,
+                allow_hosts = ?cfg.allow_hosts,
                 target = %cfg.target,
                 backend = ?cfg.backend,
                 soft_rule = cfg.soft_rule,
                 "serving relmouse-mcp over localhost Streamable HTTP"
             );
-            serve_http(ctx, cfg.bind, token, shutdown_rx).await
+            serve_http(ctx, cfg.bind, token, &cfg.allow_hosts, shutdown_rx).await
         }
     };
 

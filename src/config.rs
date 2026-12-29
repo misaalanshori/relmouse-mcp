@@ -89,6 +89,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub token: Option<String>,
 
+    /// Additional allowed HTTP `Host` header values (repeatable, e.g. Tailscale IP or MagicDNS name; pass `*` to allow any Host).
+    #[arg(long = "allow-host")]
+    pub allow_hosts: Vec<String>,
+
     /// Target game executable filename (case-insensitive match). Required unless `--fullscreen` is set.
     #[arg(long, conflicts_with = "fullscreen")]
     pub target_exe: Option<String>,
@@ -172,6 +176,7 @@ pub struct RuntimeConfig {
     pub transport: TransportMode,
     pub bind: SocketAddr,
     pub token: Option<String>,
+    pub allow_hosts: Vec<String>,
     pub target: TargetMode,
     pub capture_width: u32,
     pub capture_height: u32,
@@ -221,10 +226,20 @@ impl TryFrom<&CliArgs> for RuntimeConfig {
             return Err("--planner neural requires --model <PATH>".to_string());
         }
 
+        let mut allow_hosts = Vec::with_capacity(args.allow_hosts.len());
+        for raw in &args.allow_hosts {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err("--allow-host must not be empty".to_string());
+            }
+            allow_hosts.push(trimmed.to_string());
+        }
+
         Ok(Self {
             transport: args.transport,
             bind: args.bind,
             token: args.token.clone(),
+            allow_hosts,
             target,
             capture_width: args.capture_width,
             capture_height: args.capture_height,
@@ -252,6 +267,7 @@ impl Default for RuntimeConfig {
             transport: TransportMode::Stdio,
             bind: SocketAddr::from(([127, 0, 0, 1], 8765)),
             token: None,
+            allow_hosts: Vec::new(),
             target: TargetMode::Fullscreen,
             capture_width: 960,
             capture_height: 540,
@@ -348,5 +364,28 @@ mod tests {
             CliArgs::try_parse_from(["relmouse-mcp", "--fullscreen", "--neural-temp", "0.0"])
                 .unwrap();
         assert!(RuntimeConfig::try_from(&bad_temp).is_err());
+    }
+
+    #[test]
+    fn parses_allow_host_and_rejects_empty_values() {
+        let ok = CliArgs::try_parse_from([
+            "relmouse-mcp",
+            "--fullscreen",
+            "--allow-host",
+            "100.64.0.10",
+            "--allow-host",
+            " windows.example.ts.net ",
+        ])
+        .unwrap();
+        let cfg = RuntimeConfig::try_from(&ok).unwrap();
+        assert_eq!(
+            cfg.allow_hosts,
+            vec!["100.64.0.10", "windows.example.ts.net"]
+        );
+
+        let empty = CliArgs::try_parse_from(["relmouse-mcp", "--fullscreen", "--allow-host", "  "])
+            .unwrap();
+        let err = RuntimeConfig::try_from(&empty).expect_err("empty --allow-host must fail");
+        assert!(err.contains("--allow-host"));
     }
 }
