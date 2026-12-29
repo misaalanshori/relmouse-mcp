@@ -46,6 +46,12 @@ When Honkai: Star Rail runs elevated, launch `relmouse-mcp.exe` once as Administ
 
 The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are printed to `stderr`. Pass `Authorization: Bearer <token>` on every request (or supply `--token <value>`).
 
+When connecting over Tailscale or LAN (e.g., from another machine using a non-loopback `Host` header), a non-loopback `--bind` IP is automatically allowlisted; add MagicDNS or extra hostnames with repeatable `--allow-host` flags (or `--allow-host '*'` to allow any `Host` header while keeping bearer auth enabled):
+
+```powershell
+.\target\release\relmouse-mcp.exe --transport http --bind <TAILSCALE_IP>:8765 --allow-host <MACHINE>.ts.net --target-exe StarRail.exe
+```
+
 ### Key CLI Flags
 
 | Flag | Default | Description |
@@ -53,6 +59,7 @@ The generated `endpoint` (`http://127.0.0.1:8765/mcp`) and `bearer_token` are pr
 | `--transport` | `stdio` | `stdio` or `http` |
 | `--bind` | `127.0.0.1:8765` | Bind address for `--transport http` |
 | `--token` | random 32-byte hex | Optional explicit bearer token for HTTP mode |
+| `--allow-host` | none (loopback + non-loopback `--bind` IP) | Repeatable extra allowed HTTP `Host` header value (e.g. Tailscale MagicDNS name; `*` disables Host check) |
 | `--target-exe` | required* | Case-insensitive target executable name (*required unless `--fullscreen` is set) |
 | `--fullscreen` | `false` | Capture and control the full primary monitor (mutually exclusive with `--target-exe`) |
 | `--capture-width` / `--capture-height` | `960` / `540` | Max `observe` output dimensions (aspect-preserving) |
