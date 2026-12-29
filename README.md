@@ -14,7 +14,7 @@ Standalone Rust MCP server and agent skill suite for driving **Honkai: Star Rail
 
 ## Build
 
-Requires Rust (edition 2024, tested on `rustc 1.101.0`) on Windows, with the companion [`relmouse-trainer`](https://github.com/misaalanshori/relmouse-trainer) repo cloned alongside it at `../relmouse-trainer` (for the `relmouse-infer` path dependency in `Cargo.toml`):
+Requires Rust (edition 2024, tested on `rustc 1.101.0`) on Windows (`relmouse-infer` is fetched automatically via Git from [`relmouse-trainer`](https://github.com/misaalanshori/relmouse-trainer)):
 
 ```powershell
 cargo build --release
