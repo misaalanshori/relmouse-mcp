@@ -1,7 +1,8 @@
 //! Windows Graphics Capture (WGC) client-area frame capture, downscaling, and cursor ring overlay.
 
 use std::io::Cursor;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
@@ -220,20 +221,214 @@ pub fn compute_client_crop(
     }
 }
 
-/// Production Windows Graphics Capture single-frame client capture.
+/// Maximum consecutive all-black frames skipped before accepting a genuine black screen.
+const MAX_SKIP_BLACK_FRAMES: u32 = 15;
+/// Maximum duration spent skipping consecutive all-black frames before accepting them.
+const MAX_SKIP_BLACK_DURATION: Duration = Duration::from_millis(750);
+
+/// Returns `true` when `rgba` is empty or every RGB pixel is `(0, 0, 0)` (ignoring alpha).
+#[must_use]
+pub fn is_all_black_rgba(rgba: &[u8]) -> bool {
+    if rgba.is_empty() {
+        return true;
+    }
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .all(|px| px[0] == 0 && px[1] == 0 && px[2] == 0)
+}
+
+/// Drops transient WGC warmup / DirectFlip blank frames while allowing genuine sustained black screens.
+#[derive(Debug, Default)]
+struct BlackFrameFilter {
+    consecutive_black: u32,
+    black_since: Option<Instant>,
+}
+
+impl BlackFrameFilter {
+    fn accept(&mut self, is_black: bool, now: Instant) -> bool {
+        if !is_black {
+            self.consecutive_black = 0;
+            self.black_since = None;
+            return true;
+        }
+        self.consecutive_black = self.consecutive_black.saturating_add(1);
+        let since = *self.black_since.get_or_insert(now);
+        self.consecutive_black >= MAX_SKIP_BLACK_FRAMES
+            || now.saturating_duration_since(since) >= MAX_SKIP_BLACK_DURATION
+    }
+}
+
+/// Production Windows Graphics Capture backed by a persistent warm capture session.
+///
+/// Keeping one `GraphicsCaptureSession` alive per target avoids DWM DirectFlip/MPO
+/// cold-start black frames that happen when creating and tearing down a session per `observe`.
 #[cfg(windows)]
-#[derive(Debug, Default, Clone, Copy)]
-pub struct WgcFrameCapture;
+#[derive(Default)]
+pub struct WgcFrameCapture {
+    session: Mutex<Option<PersistentWgcSession>>,
+}
 
 #[cfg(windows)]
-impl FrameCapture for WgcFrameCapture {
-    fn capture_client(
-        &self,
-        snapshot: &TargetWindowSnapshot,
-    ) -> Result<RawRgbaFrame, CaptureError> {
-        use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
-        use windows_capture::frame::Frame;
-        use windows_capture::graphics_capture_api::InternalCaptureControl;
+impl std::fmt::Debug for WgcFrameCapture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WgcFrameCapture").finish()
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptureTargetKey {
+    Fullscreen,
+    Window(isize),
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+struct CropTarget {
+    fullscreen: bool,
+    window_left: i32,
+    window_top: i32,
+    client: ClientRect,
+}
+
+#[cfg(windows)]
+#[derive(Default)]
+struct SessionState {
+    latest_frame: Option<RawRgbaFrame>,
+    latest_seq: u64,
+    waiting: usize,
+    closed: bool,
+}
+
+#[cfg(windows)]
+struct SessionShared {
+    crop: Mutex<CropTarget>,
+    state: Mutex<SessionState>,
+    condvar: Condvar,
+}
+
+#[cfg(windows)]
+struct PersistentWgcHandler {
+    shared: Arc<SessionShared>,
+    black_filter: BlackFrameFilter,
+    last_copy: Option<Instant>,
+}
+
+#[cfg(windows)]
+impl windows_capture::capture::GraphicsCaptureApiHandler for PersistentWgcHandler {
+    type Flags = Arc<SessionShared>;
+    type Error = Box<dyn std::error::Error + Send + Sync>;
+
+    fn new(ctx: windows_capture::capture::Context<Self::Flags>) -> Result<Self, Self::Error> {
+        Ok(Self {
+            shared: ctx.flags,
+            black_filter: BlackFrameFilter::default(),
+            last_copy: None,
+        })
+    }
+
+    fn on_frame_arrived(
+        &mut self,
+        frame: &mut windows_capture::frame::Frame,
+        _capture_control: windows_capture::graphics_capture_api::InternalCaptureControl,
+    ) -> Result<(), Self::Error> {
+        const IDLE_COPY_INTERVAL: Duration = Duration::from_millis(80);
+        let now = Instant::now();
+        let waiting = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .waiting;
+
+        if waiting == 0
+            && self
+                .last_copy
+                .is_some_and(|prev| now.saturating_duration_since(prev) < IDLE_COPY_INTERVAL)
+        {
+            return Ok(());
+        }
+
+        let crop = *self
+            .shared
+            .crop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        let (width, height, data) = if crop.fullscreen {
+            let w = frame.width();
+            let h = frame.height();
+            let full = frame.buffer()?;
+            let mut scratch = Vec::new();
+            let bytes = full.as_nopadding_buffer(&mut scratch).to_vec();
+            (w, h, bytes)
+        } else {
+            let (sx, sy, ex, ey) = compute_client_crop(
+                crop.window_left,
+                crop.window_top,
+                crop.client,
+                frame.width(),
+                frame.height(),
+            );
+            let crop_w = ex - sx;
+            let crop_h = ey - sy;
+            let cropped = frame.buffer_crop(sx, sy, ex, ey)?;
+            let mut scratch = Vec::new();
+            let bytes = cropped.as_nopadding_buffer(&mut scratch).to_vec();
+            (crop_w, crop_h, bytes)
+        };
+
+        self.last_copy = Some(now);
+        let is_black = is_all_black_rgba(&data);
+        if !self.black_filter.accept(is_black, now) {
+            return Ok(());
+        }
+
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.latest_frame = Some(RawRgbaFrame {
+            width,
+            height,
+            rgba: data,
+        });
+        state.latest_seq = state.latest_seq.wrapping_add(1);
+        self.shared.condvar.notify_all();
+        Ok(())
+    }
+
+    fn on_closed(&mut self) -> Result<(), Self::Error> {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.closed = true;
+        self.shared.condvar.notify_all();
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+type WgcCaptureControl = windows_capture::capture::CaptureControl<
+    PersistentWgcHandler,
+    Box<dyn std::error::Error + Send + Sync>,
+>;
+
+#[cfg(windows)]
+struct PersistentWgcSession {
+    key: CaptureTargetKey,
+    shared: Arc<SessionShared>,
+    control: Option<WgcCaptureControl>,
+}
+
+#[cfg(windows)]
+impl PersistentWgcSession {
+    fn start(key: CaptureTargetKey, crop: CropTarget) -> Result<Self, CaptureError> {
+        use windows_capture::capture::GraphicsCaptureApiHandler;
         use windows_capture::monitor::Monitor;
         use windows_capture::settings::{
             ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
@@ -241,125 +436,179 @@ impl FrameCapture for WgcFrameCapture {
         };
         use windows_capture::window::Window;
 
-        struct Flags {
-            window_left: i32,
-            window_top: i32,
-            client: ClientRect,
-            fullscreen: bool,
-            out: Arc<Mutex<Option<RawRgbaFrame>>>,
-        }
+        let shared = Arc::new(SessionShared {
+            crop: Mutex::new(crop),
+            state: Mutex::new(SessionState::default()),
+            condvar: Condvar::new(),
+        });
 
-        struct SingleFrameHandler {
-            flags: Flags,
-        }
-
-        impl GraphicsCaptureApiHandler for SingleFrameHandler {
-            type Flags = Flags;
-            type Error = Box<dyn std::error::Error + Send + Sync>;
-
-            fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-                Ok(Self { flags: ctx.flags })
+        let control = match key {
+            CaptureTargetKey::Fullscreen => {
+                let monitor = Monitor::primary().map_err(|_| CaptureError::WindowNotFound)?;
+                let settings = Settings::new(
+                    monitor,
+                    CursorCaptureSettings::WithCursor,
+                    DrawBorderSettings::WithoutBorder,
+                    SecondaryWindowSettings::Default,
+                    MinimumUpdateIntervalSettings::Default,
+                    DirtyRegionSettings::Default,
+                    ColorFormat::Rgba8,
+                    shared.clone(),
+                );
+                PersistentWgcHandler::start_free_threaded(settings)
+                    .map_err(|e| CaptureError::Backend(e.to_string()))?
             }
-
-            fn on_frame_arrived(
-                &mut self,
-                frame: &mut Frame,
-                capture_control: InternalCaptureControl,
-            ) -> Result<(), Self::Error> {
-                let (width, height, data) = if self.flags.fullscreen {
-                    let w = frame.width();
-                    let h = frame.height();
-                    let full = frame.buffer()?;
-                    let mut scratch = Vec::new();
-                    let bytes = full.as_nopadding_buffer(&mut scratch).to_vec();
-                    (w, h, bytes)
-                } else {
-                    let (sx, sy, ex, ey) = compute_client_crop(
-                        self.flags.window_left,
-                        self.flags.window_top,
-                        self.flags.client,
-                        frame.width(),
-                        frame.height(),
-                    );
-                    let crop_w = ex - sx;
-                    let crop_h = ey - sy;
-                    let cropped = frame.buffer_crop(sx, sy, ex, ey)?;
-                    let mut scratch = Vec::new();
-                    let bytes = cropped.as_nopadding_buffer(&mut scratch).to_vec();
-                    (crop_w, crop_h, bytes)
-                };
-                if let Ok(mut slot) = self.flags.out.lock() {
-                    *slot = Some(RawRgbaFrame {
-                        width,
-                        height,
-                        rgba: data,
-                    });
+            CaptureTargetKey::Window(hwnd) => {
+                let window = Window::from_raw_hwnd(hwnd as *mut std::ffi::c_void);
+                if !window.is_valid() {
+                    return Err(CaptureError::WindowNotFound);
                 }
-                capture_control.stop();
-                Ok(())
+                let settings = Settings::new(
+                    window,
+                    CursorCaptureSettings::WithCursor,
+                    DrawBorderSettings::WithoutBorder,
+                    SecondaryWindowSettings::Default,
+                    MinimumUpdateIntervalSettings::Default,
+                    DirtyRegionSettings::Default,
+                    ColorFormat::Rgba8,
+                    shared.clone(),
+                );
+                PersistentWgcHandler::start_free_threaded(settings)
+                    .map_err(|e| CaptureError::Backend(e.to_string()))?
             }
+        };
 
-            fn on_closed(&mut self) -> Result<(), Self::Error> {
-                Ok(())
-            }
-        }
+        Ok(Self {
+            key,
+            shared,
+            control: Some(control),
+        })
+    }
 
-        let out = Arc::new(Mutex::new(None));
-        if snapshot.is_fullscreen() {
-            let monitor = Monitor::primary().map_err(|_| CaptureError::WindowNotFound)?;
-            let settings = Settings::new(
-                monitor,
-                CursorCaptureSettings::WithCursor,
-                DrawBorderSettings::WithoutBorder,
-                SecondaryWindowSettings::Default,
-                MinimumUpdateIntervalSettings::Default,
-                DirtyRegionSettings::Default,
-                ColorFormat::Rgba8,
-                Flags {
-                    window_left: 0,
-                    window_top: 0,
-                    client: snapshot.client_rect,
-                    fullscreen: true,
-                    out: out.clone(),
-                },
-            );
-            SingleFrameHandler::start(settings)
-                .map_err(|e| CaptureError::Backend(e.to_string()))?;
-        } else {
-            let hwnd_ptr = snapshot.hwnd as *mut std::ffi::c_void;
-            let window = Window::from_raw_hwnd(hwnd_ptr);
-            if !window.is_valid() {
-                return Err(CaptureError::WindowNotFound);
-            }
-
-            let (win_left, win_top) = window_frame_origin(snapshot.hwnd, snapshot.client_rect);
-            let settings = Settings::new(
-                window,
-                CursorCaptureSettings::WithCursor,
-                DrawBorderSettings::WithoutBorder,
-                SecondaryWindowSettings::Default,
-                MinimumUpdateIntervalSettings::Default,
-                DirtyRegionSettings::Default,
-                ColorFormat::Rgba8,
-                Flags {
-                    window_left: win_left,
-                    window_top: win_top,
-                    client: snapshot.client_rect,
-                    fullscreen: false,
-                    out: out.clone(),
-                },
-            );
-
-            SingleFrameHandler::start(settings)
-                .map_err(|e| CaptureError::Backend(e.to_string()))?;
-        }
-
-        let frame = out
+    fn is_closed(&self) -> bool {
+        self.shared
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .ok_or(CaptureError::SessionClosed)?;
-        Ok(frame)
+            .closed
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PersistentWgcSession {
+    fn drop(&mut self) {
+        if let Some(ctrl) = self.control.take() {
+            let _ = ctrl.stop();
+        }
+    }
+}
+
+#[cfg(windows)]
+impl WgcFrameCapture {
+    /// Creates a new persistent WGC capture handle.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[cfg(windows)]
+impl FrameCapture for WgcFrameCapture {
+    fn capture_client(
+        &self,
+        snapshot: &TargetWindowSnapshot,
+    ) -> Result<RawRgbaFrame, CaptureError> {
+        let key = if snapshot.is_fullscreen() {
+            CaptureTargetKey::Fullscreen
+        } else {
+            CaptureTargetKey::Window(snapshot.hwnd)
+        };
+        let (window_left, window_top) = if snapshot.is_fullscreen() {
+            (0, 0)
+        } else {
+            window_frame_origin(snapshot.hwnd, snapshot.client_rect)
+        };
+        let crop = CropTarget {
+            fullscreen: snapshot.is_fullscreen(),
+            window_left,
+            window_top,
+            client: snapshot.client_rect,
+        };
+
+        let shared = {
+            let mut slot = self
+                .session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let needs_restart = slot.as_ref().is_none_or(|s| s.key != key || s.is_closed());
+            if needs_restart {
+                *slot = None;
+                let fresh = PersistentWgcSession::start(key, crop)?;
+                let shared = fresh.shared.clone();
+                *slot = Some(fresh);
+                shared
+            } else {
+                let s = slot.as_ref().expect("checked above");
+                *s.shared
+                    .crop
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = crop;
+                s.shared.clone()
+            }
+        };
+
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let start_seq = state.latest_seq;
+        let had_frame = state.latest_frame.is_some();
+        let timeout = if had_frame {
+            Duration::from_millis(250)
+        } else {
+            Duration::from_millis(1800)
+        };
+        state.waiting += 1;
+        let deadline = Instant::now() + timeout;
+
+        loop {
+            if state.latest_seq != start_seq || state.closed {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (guard, _) = shared
+                .condvar
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = guard;
+        }
+        state.waiting = state.waiting.saturating_sub(1);
+
+        let closed = state.closed;
+        if let Some(frame) = state.latest_frame.clone()
+            && (state.latest_seq != start_seq || !closed)
+        {
+            return Ok(frame);
+        }
+        drop(state);
+
+        if closed {
+            let mut slot = self
+                .session
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.as_ref().is_some_and(|s| s.key == key && s.is_closed()) {
+                *slot = None;
+            }
+            return Err(CaptureError::SessionClosed);
+        }
+
+        Err(CaptureError::Backend(
+            "timed out waiting for WGC frame".to_string(),
+        ))
     }
 }
 
@@ -397,7 +646,12 @@ fn window_frame_origin(hwnd: isize, fallback: ClientRect) -> (i32, i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_client_crop, fit_dimensions};
+    use std::time::{Duration, Instant};
+
+    use super::{
+        BlackFrameFilter, MAX_SKIP_BLACK_FRAMES, compute_client_crop, fit_dimensions,
+        is_all_black_rgba,
+    };
     use crate::os::focus::ClientRect;
 
     #[test]
@@ -419,5 +673,28 @@ mod tests {
             compute_client_crop(100, 100, client, 1296, 759),
             (8, 31, 1288, 751)
         );
+    }
+
+    #[test]
+    fn detects_all_black_rgba_frames_ignoring_alpha() {
+        assert!(is_all_black_rgba(&[]));
+        assert!(is_all_black_rgba(&[0, 0, 0, 0, 0, 0, 0, 255]));
+        assert!(!is_all_black_rgba(&[0, 0, 0, 255, 0, 1, 0, 255]));
+    }
+
+    #[test]
+    fn black_frame_filter_skips_transient_blanks_and_accepts_sustained_black() {
+        let mut filter = BlackFrameFilter::default();
+        let t0 = Instant::now();
+
+        for i in 0..(MAX_SKIP_BLACK_FRAMES - 1) {
+            assert!(!filter.accept(true, t0 + Duration::from_millis(u64::from(i) * 16)));
+        }
+        // Valid frame resets counters immediately.
+        assert!(filter.accept(false, t0 + Duration::from_millis(300)));
+        assert!(!filter.accept(true, t0 + Duration::from_millis(316)));
+
+        // Sustained black beyond duration budget is accepted (loading screen).
+        assert!(filter.accept(true, t0 + Duration::from_millis(1200)));
     }
 }

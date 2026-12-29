@@ -134,7 +134,7 @@ async fn run_server(cfg: RuntimeConfig, planner: ActivePlanner) -> anyhow::Resul
 
     let focus: Arc<dyn FocusProvider> = Arc::new(Win32FocusProvider::from_target(&cfg.target));
     let capture: Arc<dyn FrameCapture> = match cfg.backend {
-        BackendMode::Win32 => Arc::new(WgcFrameCapture),
+        BackendMode::Win32 => Arc::new(WgcFrameCapture::new()),
         BackendMode::DryRun => Arc::new(FakeFrameCapture::solid(
             cfg.capture_width,
             cfg.capture_height,
